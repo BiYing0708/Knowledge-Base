@@ -17,7 +17,7 @@ import {
 import { toast } from "sonner";
 
 import { api, ApiError } from "@/lib/api";
-import { PRODUCT_NAME } from "@/lib/branding";
+import { PRODUCT_ICON, PRODUCT_NAME } from "@/lib/branding";
 import { relativeTime } from "@/lib/format";
 import {
   WORKSPACE_SECTIONS,
@@ -57,15 +57,15 @@ function Brand() {
     <SidebarMenu>
       <SidebarMenuItem>
         <SidebarMenuButton size="lg" className="h-14 gap-2.5" tooltip={PRODUCT_NAME} asChild>
-          <Link href="/chat">
+          <Link href="/chat" aria-label={PRODUCT_NAME}>
             <Image
-              src="/sag-icon.png"
+              src={PRODUCT_ICON}
               alt=""
               width={32}
               height={32}
               priority
               aria-hidden="true"
-              className="size-8 shrink-0 rounded-[9px] shadow-sm ring-1 ring-black/10 dark:ring-white/10"
+              className="size-8 shrink-0 rounded-full bg-white object-contain"
             />
             <div className="grid flex-1 text-left leading-tight group-data-[collapsible=icon]:hidden">
               <span className="flex min-w-0 items-center gap-1.5">
