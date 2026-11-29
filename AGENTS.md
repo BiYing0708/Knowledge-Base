@@ -1,5 +1,7 @@
 # Agent Guide
 
+This project ([aim-knowledge-base](https://github.com/boyanilu/aim-knowledge-base.git)) is a personal/enterprise knowledge base forked from the [SAG project](https://github.com/Zleap-AI/SAG.git).
+
 All agents must follow the contribution workflow in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Mandatory Rules
@@ -22,18 +24,22 @@ All agents must follow the contribution workflow in [CONTRIBUTING.md](CONTRIBUTI
 | `apps/web/` | Next.js frontend |
 | `apps/desktop/` | Electron desktop shell |
 | `integrations/dsh-sag/` | DeepSeek Harness integration |
-| `docs/`, `scripts/` | Documentation and development scripts |
+| `docs/` | This project's configuration, usage, and integration documentation |
+| `references/` | Third-party library and tool documentation used for project development |
+| `scripts/` | Development, test, and release scripts |
+
+Keep this project's configuration, usage, and integration guides in `docs/`. Keep documentation for libraries and tools used to develop the project in `references/`, and register each library's entry point in [the references index](references/README.md).
 
 Application code must reach the engine through `apps/api/sag_api/sag/`; the engine must not depend on FastAPI, the Web UI, users, conversations, or citations.
 
 ## Backend Development
 
-Use Python ≥3.11 and `uv`. **Create `apps/api/.env` before starting the backend.** From `apps/api`, create it from the template without overwriting an existing file, then install and run:
+Use **Python 3.12** and `uv`. **Create `apps/api/.env` before starting the backend.** From `apps/api`, create it from the template without overwriting an existing file, then install and run:
 
 ```bash
 cd apps/api
 cp -n .env.example .env
-uv sync --frozen --extra dev --python 3.11
+uv sync --frozen --extra dev --python 3.12
 uv run uvicorn sag_api.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
@@ -65,10 +71,10 @@ pnpm run pack
 
 ## Checks
 
-Run the checks relevant to your changes:
+Run the checks relevant to your changes. **Do not run the backend's full test suite (`python -m pytest -q`) unless the user explicitly requests it; run only the backend tests relevant to your changes.**
 
 ```bash
-cd apps/api && ruff check sag_api/ sag_agent/ tests/ && python -m pytest -q
+cd apps/api && ruff check sag_api/ sag_agent/ tests/ && python -m pytest -q tests/path/to/test_file.py
 cd apps/web && npm run typecheck && npm run lint && npm run test:unit && npm run build
 ```
 
