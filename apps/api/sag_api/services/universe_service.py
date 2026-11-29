@@ -477,7 +477,8 @@ async def schedule_universe_refresh(
             await session.commit()
             for job in created_jobs:
                 await session.refresh(job)
-        except Exception:
+        except (Exception, asyncio.CancelledError):
+            # 删除任务用另一条连接释放租约，取消时也要先释放本事务的写锁。
             await session.rollback()
             raise
     if job_queue is not None:

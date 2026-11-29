@@ -236,6 +236,52 @@ async def test_committed_cleanup_wins_late_lease_exit_error(deleting_source, mon
     assert not queue._maintenance.jobs and not queue._maintenance.ready
 
 
+async def test_cancelled_source_refresh_releases_lease_after_committed_delete(deleting_source, monkeypatch):
+    import asyncio
+
+    from sag_api.db.models import OctxOperationLease, User
+    from sag_api.jobs.tasks import delete_source_task
+    from sag_api.services import universe_service
+
+    source_id, _document_id, _processing_id, _range_id, _raw, upload_dir = deleting_source
+    queue = RecordingQueue()
+    user_id = uuid4().hex
+    refresh_id = None
+    prepare_refresh = universe_service._prepare_universe_refresh
+
+    async def cancel_after_flush(session, **kwargs):
+        nonlocal refresh_id
+        refresh, created = await prepare_refresh(session, **kwargs)
+        if kwargs["user_id"] == user_id:
+            assert created
+            refresh_id = refresh.id
+            asyncio.current_task().cancel()
+            await asyncio.sleep(0)
+        return refresh, created
+
+    monkeypatch.setattr(universe_service, "_prepare_universe_refresh", cancel_after_flush)
+    async with SessionLocal() as session:
+        session.add(User(id=user_id, email=f"{user_id}@example.test", password_hash="unused"))
+        await session.commit()
+        try:
+            job = await delete_source(session, source_id, upload_dir=str(upload_dir), job_queue=queue)
+            job_id = job.id
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.create_task(delete_source_task(
+                    session, job, engine_manager=SourceDeletionEngine(), job_queue=queue,
+                ))
+
+            async with SessionLocal() as reader:
+                assert refresh_id is not None and await reader.get(Job, refresh_id) is None
+                assert await reader.get(OctxOperationLease, f"source:{source_id}") is None
+                assert await reader.get(Source, source_id) is None
+                assert (await reader.get(Job, job_id)).status == JobStatus.SUCCEEDED
+        finally:
+            await session.rollback()
+            await session.execute(delete(User).where(User.id == user_id))
+            await session.commit()
+
+
 @pytest.mark.parametrize("outcome", ["success", "running", "permanent_failure", "wrong_identity", "lost_response"])
 async def test_source_cleanup_requires_qualified_receipt_and_preserves_bound_request(deleting_source, outcome):
     from sag_api.jobs import tasks
