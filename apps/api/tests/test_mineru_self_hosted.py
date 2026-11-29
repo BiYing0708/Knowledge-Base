@@ -242,6 +242,33 @@ async def test_self_hosted_v1_full_flow(v1_server, pdf):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("logical_name", "expected"),
+    [
+        ("doc_2026:Q4.pdf", "doc_2026_Q4.pdf"),
+        ("doc_2026\nQ4.pdf", "doc_2026_Q4.pdf"),
+        ("folder\\report:final.pdf", "folder_report_final.pdf"),
+        ("report..pdf", "report..pdf"),
+        (".report.pdf", ".report.pdf"),
+        (".", "document"),
+        ("..", "document"),
+        ("a" * 1021 + ".pdf", "a" * 1020 + ".pdf"),
+    ],
+)
+async def test_create_task_uses_valid_mineru_logical_file_name(
+    v1_server, pdf, monkeypatch, logical_name, expected
+):
+    monkeypatch.setattr(
+        "sag_api.parsing.mineru_v1.os.path.basename", lambda _path: logical_name
+    )
+
+    await SelfHostedMinerUClient(_settings())._create_task(str(pdf))
+
+    create_task = json.loads(v1_server.requests[0].content)
+    assert create_task["files"][0]["file_name"] == expected
+
+
+@pytest.mark.asyncio
 async def test_self_hosted_deduplicated_upload_skips_byte_upload(v1_server, pdf):
     v1_server.overrides[("POST", "/v1/tasks")] = httpx.Response(
         200,
@@ -529,27 +556,56 @@ async def test_self_hosted_v1_parse_result_keeps_zip_sidecars(v1_server, pdf):
 
 
 @pytest.mark.asyncio
-async def test_put_failure_persists_task_id_before_upload_and_resumes_without_duplicate_task(
-    v1_server, pdf
+async def test_put_timeout_recovers_original_task_through_prepare_document(
+    v1_server, tmp_path, monkeypatch
 ):
+    source = tmp_path / "paper.pdf"
+    source.write_bytes(b"%PDF-1.4 upload response lost")
+    monkeypatch.setattr(service, "_markitdown_sync", lambda _path: "# Wrong fallback\n")
+
     def timeout(request: httpx.Request) -> httpx.Response:
-        raise httpx.ReadTimeout("upload slow", request=request)
+        raise httpx.ReadTimeout("upload response lost", request=request)
 
     v1_server.overrides[("PUT", "/v1/tasks/task_1/files/file-src/upload")] = timeout
+    v1_server.polls = [
+        _task("task_1", "pending", "pending"),
+        _completed_task(),
+    ]
     states: list[dict[str, Any]] = []
 
-    with pytest.raises(ServiceUnavailableError, match="上传文件到 MinerU 超时"):
-        await MinerUClient(_settings()).parse(
-            str(pdf), on_state=lambda state: _collect(states, state)
+    prepared = await service.prepare_document(
+        str(source),
+        _settings(),
+        on_state=lambda state: _collect(states, state),
+    )
+
+    assert prepared.provider == "mineru"
+    assert prepared.fallback_from is None
+    assert states[-1]["task_id"] == "task_1"
+    assert v1_server.calls() == [
+        ("POST", f"{BASE}/v1/tasks"),
+        ("PUT", f"{BASE}/v1/tasks/task_1/files/file-src/upload"),
+        ("GET", f"{BASE}/v1/tasks/task_1"),
+        ("GET", f"{BASE}/v1/tasks/task_1"),
+        ("GET", f"{BASE}/v1/files/file-src/content"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_put_timeout_retries_only_when_snapshot_requests_upload(v1_server, pdf):
+    put_attempts = 0
+
+    def timeout_once(request: httpx.Request) -> httpx.Response:
+        nonlocal put_attempts
+        put_attempts += 1
+        if put_attempts == 1:
+            raise httpx.ReadTimeout("upload response lost", request=request)
+        return httpx.Response(
+            200,
+            json={"task_id": "task_1", "file_id": "file-src", "status": "pending"},
         )
 
-    assert states[-1]["task_id"] == "task_1"
-    assert states[-1]["file_id"] == "file-src"
-    assert states[-1]["status"] == "waiting-file"
-
-    # 恢复时复用已保存的 task_id/file_id，不重复 POST /v1/tasks，从快照拿到 upload 后补传完成。
-    v1_server.overrides.pop(("PUT", "/v1/tasks/task_1/files/file-src/upload"))
-    v1_server.requests.clear()
+    v1_server.overrides[("PUT", "/v1/tasks/task_1/files/file-src/upload")] = timeout_once
     v1_server.polls = [
         _task(
             "task_1",
@@ -564,15 +620,186 @@ async def test_put_failure_persists_task_id_before_upload_and_resumes_without_du
         _completed_task(),
     ]
 
-    markdown = await MinerUClient(_settings()).parse(str(pdf), state=states[-1])
+    markdown = await MinerUClient(_settings()).parse(str(pdf))
 
     assert markdown == "# Self hosted result\n"
+    assert put_attempts == 2
+    assert [r.method for r in v1_server.requests] == ["POST", "PUT", "GET", "PUT", "GET", "GET"]
+
+
+@pytest.mark.asyncio
+async def test_lost_put_responses_have_bounded_upload_retries(v1_server, pdf):
+    def timeout(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("upload response lost", request=request)
+
+    v1_server.overrides[("PUT", "/v1/tasks/task_1/files/file-src/upload")] = timeout
+    v1_server.polls = [
+        _task(
+            "task_1",
+            "waiting-file",
+            "waiting-file",
+            upload={
+                "url": f"{BASE}/v1/tasks/task_1/files/file-src/upload",
+                "headers": {"Content-Type": "application/octet-stream"},
+                "expires_at": 1791000000,
+            },
+        )
+    ]
+
+    with pytest.raises(ServiceUnavailableError, match="上传文件到 MinerU 超时"):
+        await MinerUClient(_settings()).parse(str(pdf))
+
+    assert [r.method for r in v1_server.requests] == ["POST", "PUT", "GET", "PUT", "GET"]
+
+
+@pytest.mark.asyncio
+async def test_put_http_503_is_not_treated_as_lost_response(v1_server, pdf):
+    v1_server.overrides[("PUT", "/v1/tasks/task_1/files/file-src/upload")] = httpx.Response(
+        503,
+        json={"error": {"code": "server_shutting_down", "message": "server shutting down"}},
+    )
+
+    with pytest.raises(ServiceUnavailableError, match="503"):
+        await MinerUClient(_settings()).parse(str(pdf))
+
+    assert [r.method for r in v1_server.requests] == ["POST", "PUT"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status_code", [502, 504])
+async def test_put_gateway_timeout_downloads_completed_original_task(
+    v1_server, tmp_path, monkeypatch, status_code
+):
+    source = tmp_path / "paper.pdf"
+    source.write_bytes(b"%PDF-1.4 gateway timeout")
+    monkeypatch.setattr(service, "_markitdown_sync", lambda _path: "# Wrong fallback\n")
+    v1_server.overrides[("PUT", "/v1/tasks/task_1/files/file-src/upload")] = httpx.Response(
+        status_code, text="Gateway Timeout"
+    )
+    v1_server.polls = [_completed_task()]
+
+    prepared = await service.prepare_document(str(source), _settings())
+
+    assert prepared.provider == "mineru"
+    assert prepared.fallback_from is None
     assert v1_server.calls() == [
+        ("POST", f"{BASE}/v1/tasks"),
+        ("PUT", f"{BASE}/v1/tasks/task_1/files/file-src/upload"),
+        ("GET", f"{BASE}/v1/tasks/task_1"),
+        ("GET", f"{BASE}/v1/files/file-src/content"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_put_upload_interrupted_recovers_through_prepare_document(
+    v1_server, tmp_path, monkeypatch
+):
+    source = tmp_path / "paper.pdf"
+    source.write_bytes(b"%PDF-1.4 interrupted upload")
+    monkeypatch.setattr(service, "_markitdown_sync", lambda _path: "# Wrong fallback\n")
+    put_attempts = 0
+
+    def interrupted_once(request: httpx.Request) -> httpx.Response:
+        nonlocal put_attempts
+        put_attempts += 1
+        if put_attempts == 1:
+            return httpx.Response(
+                400,
+                json={"error": {"code": "upload_interrupted", "message": "upload interrupted"}},
+            )
+        return httpx.Response(
+            200,
+            json={"task_id": "task_1", "file_id": "file-src", "status": "pending"},
+        )
+
+    v1_server.overrides[("PUT", "/v1/tasks/task_1/files/file-src/upload")] = interrupted_once
+    v1_server.polls = [
+        _task(
+            "task_1",
+            "waiting-file",
+            "waiting-file",
+            upload={
+                "url": f"{BASE}/v1/tasks/task_1/files/file-src/upload",
+                "headers": {"Content-Type": "application/octet-stream"},
+                "expires_at": 1791000000,
+            },
+        ),
+        _completed_task(),
+    ]
+    states: list[dict[str, Any]] = []
+
+    prepared = await service.prepare_document(
+        str(source),
+        _settings(),
+        on_state=lambda state: _collect(states, state),
+    )
+
+    assert prepared.provider == "mineru"
+    assert prepared.fallback_from is None
+    assert put_attempts == 2
+    assert states[-1]["task_id"] == "task_1"
+    assert v1_server.calls() == [
+        ("POST", f"{BASE}/v1/tasks"),
+        ("PUT", f"{BASE}/v1/tasks/task_1/files/file-src/upload"),
         ("GET", f"{BASE}/v1/tasks/task_1"),
         ("PUT", f"{BASE}/v1/tasks/task_1/files/file-src/upload"),
         ("GET", f"{BASE}/v1/tasks/task_1"),
         ("GET", f"{BASE}/v1/files/file-src/content"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_resume_upload_expired_snapshot_rebuilds_through_prepare_document(
+    v1_server, tmp_path, monkeypatch
+):
+    source = tmp_path / "paper.pdf"
+    source.write_bytes(b"%PDF-1.4 expired upload")
+    monkeypatch.setattr(service, "_markitdown_sync", lambda _path: "# Wrong fallback\n")
+    v1_server.polls = [
+        _task(
+            "task_1",
+            "failed",
+            "failed",
+            error={"code": "upload_expired", "message": "upload window expired"},
+        ),
+        _completed_task(),
+    ]
+    settings = _settings()
+    state = service._compatible_state(
+        None, "mineru", service._signature("mineru", settings), settings
+    )
+    state.update(task_id="task_1", file_id="file-src", status="waiting-file")
+
+    prepared = await service.prepare_document(str(source), settings, state=state)
+
+    assert prepared.provider == "mineru"
+    assert prepared.fallback_from is None
+    assert v1_server.calls() == [
+        ("GET", f"{BASE}/v1/tasks/task_1"),
+        ("POST", f"{BASE}/v1/tasks"),
+        ("PUT", f"{BASE}/v1/tasks/task_1/files/file-src/upload"),
+        ("GET", f"{BASE}/v1/tasks/task_1"),
+        ("GET", f"{BASE}/v1/files/file-src/content"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_repeated_upload_expired_snapshots_stop_after_one_rebuild(v1_server, pdf):
+    v1_server.polls = [
+        _task(
+            "task_1",
+            "failed",
+            "failed",
+            error={"code": "upload_expired", "message": "upload window expired"},
+        )
+    ]
+
+    with pytest.raises(UpstreamError, match="找不到任务资源"):
+        await MinerUClient(_settings()).parse(
+            str(pdf), state={"file_id": "file-src", "task_id": "task_1"}
+        )
+
+    assert [r.method for r in v1_server.requests] == ["GET", "POST", "PUT", "GET"]
 
 
 @pytest.mark.asyncio

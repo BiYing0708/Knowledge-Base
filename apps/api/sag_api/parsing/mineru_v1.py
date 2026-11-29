@@ -14,6 +14,7 @@ import hashlib
 import logging
 import os
 import time
+import unicodedata
 from typing import Any
 from urllib.parse import quote, urljoin, urlparse
 
@@ -35,11 +36,16 @@ log = logging.getLogger(__name__)
 _PENDING_TASK_STATES = {"waiting-file", "pending", "running"}
 _TERMINAL_TASK_STATES = {"completed", "partial", "failed", "canceled"}
 _TASK_STATES = _PENDING_TASK_STATES | _TERMINAL_TASK_STATES
+_MAX_UPLOAD_ATTEMPTS = 2
 _RESUME_KEYS = ("task_id", "file_id", "job_id")
 
 
 class _ResourceLost(Exception):
     """服务重启后进程内的 task/file 记录失效（V1 API 不持久化任务）。"""
+
+
+class _UploadRecoveryRequired(ServiceUnavailableError):
+    """PUT 需要查询任务快照，以决定下载、补传或停止。"""
 
 
 class SelfHostedMinerUClient(MinerU302Client):
@@ -98,6 +104,8 @@ class SelfHostedMinerUClient(MinerU302Client):
     ) -> MinerUResult:
         task_id = current.get("task_id")
         uploaded = False
+        upload_attempts = 0
+        upload_error: _UploadRecoveryRequired | None = None
         if not _non_empty(task_id):
             task_id, file_id, task_status, upload = await self._create_task(path)
             current.pop("job_id", None)
@@ -108,12 +116,19 @@ class SelfHostedMinerUClient(MinerU302Client):
             if on_state:
                 await on_state(dict(current))
             if upload is not None:
-                uploaded = await self._put_bytes(path, upload)
+                upload_attempts = 1
+                try:
+                    uploaded = await self._put_bytes(path, upload)
+                except _UploadRecoveryRequired as exc:
+                    upload_error = exc
+                    log.warning("MinerU 上传状态待确认，查询原任务快照 task=%s", task_id)
         result_url = await self._poll_task(
             str(task_id),
             current,
             path=path,
             uploaded=uploaded,
+            upload_attempts=upload_attempts,
+            upload_error=upload_error,
             on_state=on_state,
             should_pause=should_pause,
         )
@@ -132,7 +147,7 @@ class SelfHostedMinerUClient(MinerU302Client):
         body: dict[str, Any] = {
             "files": [
                 {
-                    "file_name": os.path.basename(path),
+                    "file_name": _mineru_file_name(path),
                     "bytes": size,
                     "sha256sum": digest,
                 }
@@ -187,9 +202,9 @@ class SelfHostedMinerUClient(MinerU302Client):
         except OSError as exc:
             raise UpstreamError(f"无法读取待解析文件：{exc}") from exc
         except httpx.TimeoutException as exc:
-            raise ServiceUnavailableError("上传文件到 MinerU 超时") from exc
+            raise _UploadRecoveryRequired("上传文件到 MinerU 超时") from exc
         except httpx.RequestError as exc:
-            raise ServiceUnavailableError(f"无法上传文件到 MinerU：{exc}") from exc
+            raise _UploadRecoveryRequired(f"无法上传文件到 MinerU：{exc}") from exc
         if response.status_code in {404, 410}:
             raise _ResourceLost(mineru_core._error_message(response))
         if response.status_code == 409:
@@ -198,6 +213,13 @@ class SelfHostedMinerUClient(MinerU302Client):
                 mineru_core._error_message(response),
             )
             return True
+        if response.status_code in {502, 504}:
+            raise _UploadRecoveryRequired(mineru_core._error_message(response))
+        if response.status_code == 400:
+            payload = mineru_core._response_payload(response)
+            error = payload.get("error") if isinstance(payload, dict) else None
+            if isinstance(error, dict) and error.get("code") == "upload_interrupted":
+                raise _UploadRecoveryRequired(mineru_core._error_message(response))
         self._checked(response, "上传文件到 MinerU")
         return True
 
@@ -208,6 +230,8 @@ class SelfHostedMinerUClient(MinerU302Client):
         *,
         path: str,
         uploaded: bool,
+        upload_attempts: int,
+        upload_error: _UploadRecoveryRequired | None,
         on_state: StateCallback | None,
         should_pause: PauseCallback | None,
     ) -> str:
@@ -237,7 +261,17 @@ class SelfHostedMinerUClient(MinerU302Client):
                 )
                 upload = entry.get("upload") if entry else None
                 if isinstance(upload, dict):
-                    await self._put_bytes(path, upload)
+                    if upload_attempts >= _MAX_UPLOAD_ATTEMPTS:
+                        if upload_error is not None:
+                            raise upload_error
+                        raise ServiceUnavailableError("MinerU 上传重试次数已用尽")
+                    upload_attempts += 1
+                    try:
+                        await self._put_bytes(path, upload)
+                    except _UploadRecoveryRequired as exc:
+                        upload_error = exc
+                        log.warning("MinerU 补传状态待确认，重新查询任务快照 task=%s", task_id)
+                        continue
                     uploaded = True
             if status != last_status:
                 last_status = str(status)
@@ -391,6 +425,10 @@ def _completed_result_url(
         if not _non_empty(result_url):
             raise UpstreamError("MinerU 任务已完成，但响应中没有结果下载地址")
         return str(result_url).strip()
+    entry_error = entry.get("error")
+    if isinstance(entry_error, dict) and entry_error.get("code") == "upload_expired":
+        message = mineru_core._find_error_message(entry_error) or "upload_expired"
+        raise _ResourceLost(message)
     message = (
         mineru_core._find_error_message(entry.get("error") or payload.get("error") or {})
         or "未知错误"
@@ -398,6 +436,22 @@ def _completed_result_url(
     if status == "canceled":
         raise UpstreamError(f"MinerU 解析任务已取消：{message}")
     raise UpstreamError(f"MinerU 解析失败：{message}")
+
+
+def _mineru_file_name(path: str) -> str:
+    basename = os.path.basename(path)
+    name = "".join(
+        "_" if char in "/\\:" or unicodedata.category(char) == "Cc" else char
+        for char in basename
+    )
+    if name in {"", ".", ".."}:
+        name = "document"
+    if len(name) <= 1024:
+        return name
+    extension = os.path.splitext(name)[1]
+    if len(extension) >= 1024:
+        return name[:1024]
+    return f"{name[: 1024 - len(extension)]}{extension}"
 
 
 def _required_string(payload: dict[str, Any], key: str, action: str) -> str:
