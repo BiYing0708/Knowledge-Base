@@ -1436,7 +1436,9 @@
     top: 16px;
     z-index: 2;
     display: flex;
-    width: 34px;
+    width: max-content;
+    min-width: 34px;
+    max-width: 44px;
     height: 12px;
     align-items: center;
     justify-content: center;
