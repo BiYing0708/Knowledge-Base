@@ -45,6 +45,10 @@ uv run uvicorn sag_api.main:app --reload --host 0.0.0.0 --port 8000
 
 Edit `apps/api/.env` locally for model and storage settings, and never commit it. The `.env` file is also required when using `make api` from the repository root. The API listens on `http://localhost:8000`.
 
+### Self-hosted MinerU
+
+MinerU 4.2.3 runs as a separate V1 Tasks API service. Use the [MinerU setup guide](docs/mineru-setup.md) as the canonical reference for installation, model preparation, service startup, host and Docker configuration, proxy settings, verification, and troubleshooting. Keep these instructions in the guide rather than duplicating them in README files or this file.
+
 ## Frontend Development
 
 Use **Node.js 24** and npm. Local development uses `http://localhost:8000` as the API address and does not require an env file by default:
@@ -90,7 +94,10 @@ Use `apps/api/.env.example` as the backend reference and keep real `.env` files 
 | `SAG_CORS_ORIGINS`, `NEXT_PUBLIC_API_BASE` | Web origin and browser-facing API address |
 | `SAG_LLM_PROVIDER`, `SAG_LLM_BASE_URL`, `SAG_LLM_API_KEY`, `SAG_LLM_MODEL` | Generation model connection |
 | `SAG_EMBEDDING_MODEL`, `SAG_EMBEDDING_BASE_URL`, `SAG_EMBEDDING_API_KEY` | Embedding connection |
-| `SAG_DOCUMENT_PARSER` | Document parser selection; defaults to `auto` |
+| `SAG_DOCUMENT_PARSER` | Document parser selection: `auto`, `markitdown`, `mineru`, or `anydoc`; defaults to `auto` |
+| `SAG_MINERU_PROVIDER`, `SAG_MINERU_BASE_URL`, `SAG_MINERU_API_KEY` | MinerU provider, Tasks API URL, and optional access key |
+| `SAG_MINERU_ALLOW_PRIVATE_BASE_URL` | Allow local or private-network MinerU endpoints; required explicitly for self-hosted loopback/private addresses |
+| `SAG_MINERU_TIER` | Optional parsing tier; leave empty to use the server default |
 
 Keep the embedding model and dimensions compatible with the existing index.
 
