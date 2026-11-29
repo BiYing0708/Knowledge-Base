@@ -845,9 +845,7 @@ export function Pet({
     (curious && !open && visualMode === "idle" ? "?_?" : null) ??
     characterState.expression ??
     displayFace;
-  const petName = Array.from(characterState.identity.name || DEFAULT_AGENT_NAME)
-    .slice(0, 7)
-    .join("");
+  const petName = characterState.identity.name || DEFAULT_AGENT_NAME;
 
   function setFacing(direction: PetAgentFacing) {
     character.face(direction);
@@ -1610,7 +1608,7 @@ export function Pet({
                 <span className="sag-pet__arm sag-pet__arm--right" />
                 <span className="sag-pet__harness" />
                 <span className="sag-pet__panel">
-                  <span className="sag-pet__nameplate-text" style={nameplateStyle(petName)}>
+                  <span className="sag-pet__nameplate-text" style={nameplateStyle(petName)} title={petName}>
                     {petName}
                   </span>
                   <span className="sag-pet__panel-light" />

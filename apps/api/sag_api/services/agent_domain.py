@@ -185,18 +185,24 @@ _DEFAULT_PERSONA = {"greeting": _DEFAULT_GREETING, "system_prompt": ""}
 
 def _is_legacy_default_agent(agent: Agent) -> bool:
     """仅识别旧版本完全未自定义的默认助手，避免覆盖用户修改。"""
-    return agent.name == "sag" and agent.avatar in {"s", "S"} and (agent.persona or {}) == _DEFAULT_PERSONA
+    return (agent.name, agent.avatar) in {("sag", "s"), ("sag", "S"), ("Zleap", "AI")} and (
+        agent.persona == _DEFAULT_PERSONA
+    )
 
 
 async def get_default_agent(session: AsyncSession) -> Agent:
     """默认 agent（开箱即用的主对话入口）：get-or-create，幂等。"""
     agent = await session.scalar(select(Agent).where(Agent.is_default.is_(True)))
     if agent is not None:
-        if _is_legacy_default_agent(agent):
+        if agent.name == "AIMworker":
+            agent.name = DEFAULT_AGENT_NAME
+        elif _is_legacy_default_agent(agent):
             agent.name = DEFAULT_AGENT_NAME
             agent.avatar = DEFAULT_AGENT_AVATAR
-            await session.commit()
-            await session.refresh(agent)
+        else:
+            return agent
+        await session.commit()
+        await session.refresh(agent)
         return agent
     agent = Agent(
         name=DEFAULT_AGENT_NAME,
