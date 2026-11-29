@@ -139,6 +139,8 @@ Docker Compose 或 `.env` 中的 `SAG_LLM_*` 用于提供首次启动时的模�
 
 新配置入口建议生成模型 `qwen3.8-flash`、向量模型 `Qwen/Qwen3-Embedding-4B`。升级会保留已保存的模型设置和显式环境配置；未显式设置生成模型的部署仍沿用原运行默认值 `qwen3.6-flash`。升级已有 BGE 索引时，请保留 `SAG_EMBEDDING_MODEL=bge-large-en-v1.5`；如需切换模型，请先完成已有索引文档的删除，再更换模型并重新导入。
 
+`qwen3-vl-embedding` 也支持纯文本向量化，当前不处理图片、视频等其他模态的输入。端点配置要求详见[向量连接配置](docs/chatbot-connections.md#configuration)。
+
 如需由部署环境强制统一配置，请设置 `SAG_LOCK_LLM_CONFIG=true`。SAG 会在设置页明确显示生成模型字段已锁定，并持续使用 `SAG_LLM_*` 的值。此时请修改 Docker Compose 或 `.env`，再重新创建 API 容器使改动生效。API Key 始终由部署环境管理，Settings API 不会返回密钥明文。
 
 如需分别配置聊天和查询端点，可以在同一模型设置页启用 **Chatbot LLM** 或 **Query embedding**。两者均为可选配置，文档抽取和索引仍使用原始连接。查询向量沿用原始模型与向量维度。部署设置、凭据存储和恢复方法详见[可选 Chatbot 连接](docs/chatbot-connections.md)。

@@ -5,3 +5,5 @@
 本项目遵循语义化版本。AIM Knowledge Base 的后续版本及安装包将在 [Releases](https://github.com/boyanilu/aim-knowledge-base/releases) 发布。
 
 ## Unreleased
+
+- Added pure-text embedding support for `qwen3-vl-embedding`. Switching embedding models requires rebuilding existing knowledge-base vectors even when their dimensions remain unchanged.

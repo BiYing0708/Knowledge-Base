@@ -206,6 +206,15 @@ def apply_litellm_completion_policy(
         from sag_api.core.responses import Config as ResponsesConfig
         from sag_api.generation.responses.policy import normalize_thinking
 
+        # Keep permanent Responses errors out of LiteLLM's generic APIError retry loop.
+        normalized["num_retries"] = 0
+        normalized["retry_policy"] = {
+            "DefaultRetries": 0,
+            "TimeoutErrorRetries": settings.llm_max_retries,
+            "RateLimitErrorRetries": settings.llm_max_retries,
+            "InternalServerErrorRetries": settings.llm_max_retries,
+            "ServiceUnavailableErrorRetries": settings.llm_max_retries,
+        }
         normalized["extra_body"] = {**(settings.llm_extra_body or {}), **(normalized.get("extra_body") or {})}
         normalized = normalize_thinking(normalized, ResponsesConfig.from_settings(settings).thinking_rules)
         if normalized.get("stream"):

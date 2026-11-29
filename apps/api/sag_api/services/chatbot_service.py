@@ -20,7 +20,6 @@ from sag_api.core.chatbot_config import (
     error,
 )
 from sag_api.core.config import settings
-from sag_api.core.embedding_policy import with_embedding_batch_limit
 from sag_api.core.errors import ConfigurationError, ForbiddenError, UpstreamError
 from sag_api.db.models import Setting
 
@@ -109,6 +108,7 @@ class Snapshot:
             )
 
             from sag_api.sag.config_builder import _structured_output_mode
+            from sag_api.sag.embedding_adapters import apply_embedding_policy
 
             if kind == "llm":
                 settings = self.settings
@@ -138,7 +138,7 @@ class Snapshot:
                     adapter = OpenAIEmbeddingAdapter(config=config)
                 else:
                     adapter = KeylessEmbeddingAdapter(config)
-                self.adapters[kind] = with_embedding_batch_limit(adapter, config)
+                self.adapters[kind] = apply_embedding_policy(adapter, config, keyless=not connection.api_key)
         return self.adapters[kind]
 
     async def close(self):
@@ -469,12 +469,14 @@ def install_query_adapters():
         return
     from zleap.sag.core.adapters import defaults, registry
 
+    from sag_api.sag.embedding_adapters import apply_embedding_policy
+
     registry.register("llm", "openai", lambda **kwargs: ScopedAdapter(defaults.OpenAILLMAdapter(**kwargs), "llm"))
     registry.register(
         "embedding",
         "openai",
         lambda **kwargs: ScopedAdapter(
-            with_embedding_batch_limit(defaults.OpenAIEmbeddingAdapter(**kwargs), kwargs.get("config")), "embedding"
+            apply_embedding_policy(defaults.OpenAIEmbeddingAdapter(**kwargs), kwargs.get("config")), "embedding"
         ),
     )
     _adapters_installed = True
