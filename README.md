@@ -139,6 +139,8 @@ The UI and services still start without model credentials. Embeddings are requir
 
 New model setup suggests `qwen3.8-flash` for generation and `Qwen/Qwen3-Embedding-4B` for embeddings. Upgrades preserve saved model settings and explicit environment values; deployments without an explicit generation model retain the existing runtime default `qwen3.6-flash`. When upgrading an existing BGE index, retain `SAG_EMBEDDING_MODEL=bge-large-en-v1.5`. To switch models, wait for existing indexed documents to finish deleting, change the model, then import them again.
 
+`qwen3-vl-embedding` is also supported for pure-text embeddings; image, video, and other media embedding are not currently included. See [embedding connection requirements](docs/chatbot-connections.md#configuration) for setup.
+
 To make the deployment configuration mandatory, set `SAG_LOCK_LLM_CONFIG=true`. SAG then shows the generation fields as locked in Settings and continues to use the `SAG_LLM_*` values. Change Docker Compose or `.env` and recreate the API container to update a locked configuration. API keys remain deployment-managed and are never returned by the Settings API.
 
 For separate chat and query endpoints, enable **Chatbot LLM** or **Query embedding** in the same Models page. Both are optional and leave document extraction/indexing on the original connections. Query embeddings share the original model and vector dimensions. See [optional chatbot connections](docs/chatbot-connections.md) for deployment settings, credential storage, and recovery.

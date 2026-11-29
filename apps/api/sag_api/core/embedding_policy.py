@@ -1,11 +1,35 @@
-"""Apply official provider request limits without changing SDK embedding semantics."""
+"""Select Qwen VL embedding resources and apply provider batch limits."""
 
 from urllib.parse import urlsplit
+
+
+def is_qwen_vl_embedding(model: str) -> bool:
+    name = model.rsplit("/", 1)[-1].casefold().partition(":")[0]
+    return name == "qwen3-vl-embedding"
+
+
+def dashscope_base_url(base_url: str) -> str:
+    """Keep the configured host and gateway prefix when switching to the native SDK."""
+    url = urlsplit(base_url)
+    if (
+        url.scheme not in {"http", "https"} or not url.hostname
+        or url.username is not None or url.password is not None or url.query or url.fragment
+    ):
+        raise ValueError("DashScope embedding requires an HTTP(S) base URL without credentials, query or fragment")
+    path = url.path.rstrip("/")
+    suffix = "/services/embeddings/multimodal-embedding/multimodal-embedding"
+    if path.endswith(suffix):
+        path = path.removesuffix(suffix)
+    if path.endswith("/compatible-mode/v1"):
+        path = path.removesuffix("/compatible-mode/v1") + "/api/v1"
+    return url._replace(path=path).geturl()
 
 
 def _batch_limit(config):
     if config is None:
         return None
+    if is_qwen_vl_embedding(config.model):
+        return 20
     host = urlsplit(config.base_url or "").hostname or ""
     if host == "open.bigmodel.cn" and config.model == "embedding-3":
         return 64
@@ -32,6 +56,6 @@ class _BatchLimitedEmbeddingAdapter:
 
 
 def with_embedding_batch_limit(adapter, config):
-    """Wrap only recognized official endpoints; gateways retain their own limits."""
+    """Split requests where the selected embedding resource has a known batch limit."""
     limit = _batch_limit(config)
     return _BatchLimitedEmbeddingAdapter(adapter, limit) if limit is not None else adapter

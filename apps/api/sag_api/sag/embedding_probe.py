@@ -10,6 +10,7 @@ from zleap.sag.core.adapters.defaults import OpenAIEmbeddingAdapter
 from zleap.sag.exceptions import AIAuthError, AIError, AIInvalidRequestError, AITransientError
 
 from sag_api.core.config import Settings
+from sag_api.sag.embedding_adapters import apply_embedding_policy
 
 
 class EmbeddingConnectionTestResult(TypedDict):
@@ -25,16 +26,15 @@ async def probe_embedding_connection(configuration: Settings) -> EmbeddingConnec
         return {"ok": False, "message": "No embedding API key configured"}
     try:
         # Use the original adapter directly; query connections cannot replace this test.
-        adapter = OpenAIEmbeddingAdapter(
-            config=EmbeddingConfig(
-                model=configuration.embedding_model,
-                api_key=configuration.effective_embedding_api_key,
-                base_url=configuration.effective_embedding_base_url,
-                schema_dimensions=configuration.effective_embedding_schema_dimensions,
-                request_dimensions=configuration.effective_embedding_request_dimensions,
-                timeout=configuration.embedding_timeout,
-            )
+        config = EmbeddingConfig(
+            model=configuration.embedding_model,
+            api_key=configuration.effective_embedding_api_key,
+            base_url=configuration.effective_embedding_base_url,
+            schema_dimensions=configuration.effective_embedding_schema_dimensions,
+            request_dimensions=configuration.effective_embedding_request_dimensions,
+            timeout=configuration.embedding_timeout,
         )
+        adapter = apply_embedding_policy(OpenAIEmbeddingAdapter(config=config), config)
         try:
             vector = await adapter.generate("SAG embedding connection test")
             if not all(math.isfinite(value) for value in vector):
