@@ -346,19 +346,22 @@ async def test_sigkill_real_queue_restarts_with_manual_gate_and_preserved_chunks
                 async with asyncio.timeout(30):
                     while True:
                         assert original.poll() is None, (root / "create.log").read_text()
-                        async with sessions() as session:
-                            bound = (await session.get(Job, identities["jobs"][0])).payload.get("process_request")
-                        receipt = await sdk.get_operation_status(bound["context"]["operation_id"]) if bound else None
-                        reached = (
-                            models.blocked.is_set() and receipt is not None
-                            and receipt.extraction_progress["chunk_succeeded"] == 1
+                        worker_blocked = (
+                            models.blocked.is_set()
                             if kill_at == "successful_chunk" else (root / "prepared.json").exists()
                         )
-                        if reached:
+                        if worker_blocked:
                             break
                         await asyncio.sleep(0.05)
+                # Both workers signal after persisting their checkpoint and block until killed.
+                async with sessions() as session:
+                    bound = (await session.get(Job, identities["jobs"][0])).payload["process_request"]
+                receipt = await sdk.get_operation_status(bound["context"]["operation_id"])
+                assert receipt is not None
                 assert receipt.status == "running"
                 assert receipt.checkpoint == ("extract_prepared" if kill_at == "extract_prepared" else "indexed")
+                if kill_at == "successful_chunk":
+                    assert receipt.extraction_progress["chunk_succeeded"] == 1
                 saved_ids = set(receipt.extraction_progress["succeeded_chunk_ids"])
                 assert saved_ids
                 operation = bound["context"]["operation_id"]
