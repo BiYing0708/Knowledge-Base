@@ -2,7 +2,7 @@
 
 [English](usage.md) · [集成概览](../README.md)
 
-`@zleap-ai/dsh-sag` 让 DeepSeek Harness 检索和阅读 SAG 知识库，上传文件、保存文本，并管理知识库与文档。源码在 SAG 仓库中维护，npm 包使用独立版本和发布流程。
+`@zleap-ai/dsh-sag` 让 DeepSeek Harness 检索和阅读 SAG 知识库，上传文件、保存文本，并管理知识库与文档。源码在 AIM Knowledge Base 仓库中维护，npm 包使用独立版本和发布流程。
 
 默认 `local` 模式连接已经运行的 SAG 应用，通过 SAG REST 执行操作，并通过 MCP 检查检索能力。dsh 无需准备 Python 运行时。
 
@@ -88,7 +88,7 @@ dsh 会使用已注册的工具执行这些任务。删除文档时会请求用�
 
 ## 开发与源码安装
 
-开发或调试插件修改时，在 SAG 源码仓库根目录构建本地包。
+开发或调试插件修改时，在 AIM Knowledge Base 源码仓库根目录构建本地包。
 
 ```sh
 cd integrations/dsh-sag

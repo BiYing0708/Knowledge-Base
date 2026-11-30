@@ -37,7 +37,7 @@ AIM Knowledge Base 的版本变更记录请查看 [CHANGELOG.md](CHANGELOG.md)�
 
 ### 一分钟了解 AIM Knowledge Base
 
-AIM Knowledge Base 是基于 SAG 二次开发的知识库应用，沿用其 event-entity 索引与查询时动态超边架构。
+AIM Knowledge Base 是基于 [SAG](https://github.com/Zleap-AI/SAG) 二次开发的知识库应用，沿用其 event-entity 索引与查询时动态超边架构。
 
 SAG 架构在一个系统中同时实现语义检索与关系推理，无需分别维护传统 RAG 和 GraphRAG 两套系统，也无需拼接两路召回结果。
 
@@ -112,8 +112,8 @@ SAG 内部的语义路径和结构路径都是 SAG 自己检索管线的组成�
 准备 Docker Desktop，或 Docker Engine 与 Compose v2。
 
 ```bash
-git clone https://github.com/boyanilu/aim-knowledge-base.git
-cd aim-knowledge-base
+git clone https://github.com/boyanilu/AIM-Knowledge-Base.git
+cd AIM-Knowledge-Base
 docker compose up -d --build
 ```
 

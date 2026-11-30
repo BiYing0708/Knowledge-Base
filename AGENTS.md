@@ -1,12 +1,12 @@
 # Agent Guide
 
-This project ([aim-knowledge-base](https://github.com/boyanilu/aim-knowledge-base.git)) is a personal/enterprise knowledge base forked from the [SAG project](https://github.com/Zleap-AI/SAG.git).
+This project ([AIM-Knowledge-Base](https://github.com/boyanilu/AIM-Knowledge-Base.git)) is a personal/enterprise knowledge base developed independently from [SAG](https://github.com/Zleap-AI/SAG), starting at SAG commit [`cc784f5`](https://github.com/Zleap-AI/SAG/commit/cc784f54203b6b2e169cf4c3100a4f158712a888) (`v1.9.2-2-gcc784f5`). SAG is the historical source, not the main project or the `upstream` remote for ongoing development. The GitHub repository is standalone and has no parent fork.
 
 All agents must follow the contribution workflow in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Mandatory Rules
 
-- The main project is `boyanilu/aim-knowledge-base`; `origin` is your fork and `upstream` is the main project.
+- The main project is `boyanilu/AIM-Knowledge-Base`; `origin` is your fork and `upstream` is the main project.
 - Create feature branches from the latest `upstream/dev`. Feature pull requests must target `dev`, not `main`.
 - Maintainers may open `dev` → `main` release pull requests to sync reviewed updates into `main`. This is the permitted way to update `main` through a pull request.
 - Never push directly to the main project's `main` or `dev`, or push feature branches to the main project.

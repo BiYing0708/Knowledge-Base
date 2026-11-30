@@ -37,7 +37,7 @@ See the [CHANGELOG.md](CHANGELOG.md) for AIM Knowledge Base changes.
 
 ### AIM Knowledge Base in one minute
 
-AIM Knowledge Base is derived from SAG and retains its event-entity indexing and query-time dynamic hyperedge architecture.
+AIM Knowledge Base is derived from [SAG](https://github.com/Zleap-AI/SAG) and retains its event-entity indexing and query-time dynamic hyperedge architecture.
 
 The SAG architecture delivers semantic retrieval and relational reasoning in one system, without maintaining separate traditional RAG and GraphRAG systems or merging two retrieval paths.
 
@@ -112,8 +112,8 @@ This makes incremental writes natural: a new chunk adds its own event, entities,
 Requirements: Docker Desktop, or Docker Engine with Compose v2.
 
 ```bash
-git clone https://github.com/boyanilu/aim-knowledge-base.git
-cd aim-knowledge-base
+git clone https://github.com/boyanilu/AIM-Knowledge-Base.git
+cd AIM-Knowledge-Base
 docker compose up -d --build
 ```
 

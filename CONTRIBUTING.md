@@ -20,12 +20,12 @@ All changes must be submitted through a feature branch on your fork. Feature pul
 
 ### 1. Fork and clone
 
-Fork `boyanilu/aim-knowledge-base`, then replace `YOUR_GITHUB_USERNAME` with your GitHub account:
+Fork `boyanilu/AIM-Knowledge-Base`, then replace `YOUR_GITHUB_USERNAME` with your GitHub account:
 
 ```bash
-git clone git@github.com:YOUR_GITHUB_USERNAME/aim-knowledge-base.git
-cd aim-knowledge-base
-git remote add upstream git@github.com:boyanilu/aim-knowledge-base.git
+git clone git@github.com:YOUR_GITHUB_USERNAME/AIM-Knowledge-Base.git
+cd AIM-Knowledge-Base
+git remote add upstream git@github.com:boyanilu/AIM-Knowledge-Base.git
 ```
 
 Your fork is `origin`; the main project is `upstream`.
@@ -57,11 +57,11 @@ Resolve any conflicts and rerun the relevant checks before pushing.
 
 ### 5. Create the pull request
 
-The base repository must be `boyanilu/aim-knowledge-base`, the base branch must be `dev`, and the head must be the feature branch on your fork.
+The base repository must be `boyanilu/AIM-Knowledge-Base`, the base branch must be `dev`, and the head must be the feature branch on your fork.
 
 ```bash
 gh pr create \
-  --repo boyanilu/aim-knowledge-base \
+  --repo boyanilu/AIM-Knowledge-Base \
   --base dev \
   --head YOUR_GITHUB_USERNAME:feat/short-description \
   --fill
