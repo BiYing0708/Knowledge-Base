@@ -7,6 +7,8 @@ import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 
+import { API_BASE } from "@/lib/api";
+import { getToken } from "@/lib/auth";
 import { splitMarkdownBlocks } from "@/lib/markdown-blocks";
 import type { Citation } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -305,22 +307,114 @@ function rehypeMathLiteralPercent() {
   };
 }
 
+const AUTH_ASSET_IMAGE_RE = /^\/api\/v1\/sources\/[^/]+\/assets\/[^/]+\/images\/.+/;
+const RELATIVE_ASSET_IMAGE_RE = /^(?:\.\/)?([^/\\]+\.assets)\/images\/(.+)$/;
+const authAssetBlobCache = new Map<string, string>();
+const MarkdownSourceIdsContext = React.createContext<readonly string[]>([]);
+
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function buildAuthAssetCandidates(src: string, sourceIds: readonly string[]): string[] {
+  if (AUTH_ASSET_IMAGE_RE.test(src)) {
+    return [src];
+  }
+  const match = RELATIVE_ASSET_IMAGE_RE.exec(src);
+  if (!match || sourceIds.length === 0) {
+    return [];
+  }
+  const assetsDir = encodeURIComponent(safeDecode(match[1]));
+  const imagePath = safeDecode(match[2])
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+  return sourceIds.map(
+    (sourceId) => `/api/v1/sources/${encodeURIComponent(sourceId)}/assets/${assetsDir}/images/${imagePath}`,
+  );
+}
+
+function resolveAuthAssetUrl(src: string): string {
+  const apiRoot = API_BASE.replace(/\/api\/v1\/?$/, "");
+  return `${apiRoot}${src}`;
+}
+
 function MdImage(props: React.ImgHTMLAttributes<HTMLImageElement>) {
   const t = useTranslations("Markdown");
+  const sourceIds = React.useContext(MarkdownSourceIdsContext);
   const [broken, setBroken] = React.useState(false);
   const src = typeof props.src === "string" ? props.src : "";
+  const authCandidates = React.useMemo(
+    () => buildAuthAssetCandidates(src, sourceIds),
+    [src, sourceIds],
+  );
+  const isAuthAsset = authCandidates.length > 0;
   const external = /^(https?:|data:|blob:)/.test(src);
-  if (broken || !external) {
+  const cachedHit = isAuthAsset
+    ? authCandidates.map((candidate) => authAssetBlobCache.get(candidate)).find(Boolean) ?? null
+    : null;
+  const [blobSrc, setBlobSrc] = React.useState<string | null>(cachedHit);
+
+  React.useEffect(() => {
+    setBroken(false);
+    if (!isAuthAsset) {
+      setBlobSrc(null);
+      return;
+    }
+    const hit = authCandidates.map((candidate) => authAssetBlobCache.get(candidate)).find(Boolean);
+    if (hit) {
+      setBlobSrc(hit);
+      return;
+    }
+    let alive = true;
+    const token = getToken();
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    (async () => {
+      for (const candidate of authCandidates) {
+        try {
+          const response = await fetch(resolveAuthAssetUrl(candidate), { headers });
+          if (!response.ok) continue;
+          const blob = await response.blob();
+          const objectUrl = URL.createObjectURL(blob);
+          authAssetBlobCache.set(candidate, objectUrl);
+          if (alive) setBlobSrc(objectUrl);
+          return;
+        } catch {
+          // Try next candidate source_id if available.
+        }
+      }
+      if (alive) setBroken(true);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [authCandidates, isAuthAsset]);
+
+  if (broken || (!external && !isAuthAsset)) {
     return (
       <span className="my-1 inline-flex max-w-full items-center gap-1.5 rounded-md border border-dashed bg-muted/40 px-2 py-1 text-xs text-muted-foreground">
         {t("imageUnavailable", { alt: props.alt ?? "" })}
       </span>
     );
   }
+  if (isAuthAsset && !blobSrc) {
+    return (
+      <span
+        data-auth-asset-loading={authCandidates[0]}
+        className="my-2 block h-40 w-64 max-w-full animate-pulse rounded-md border bg-muted/60"
+      />
+    );
+  }
   // eslint-disable-next-line @next/next/no-img-element
   return (
     <img
       {...props}
+      src={isAuthAsset ? (blobSrc ?? undefined) : src}
       alt={props.alt ?? t("image")}
       onError={() => setBroken(true)}
       className="my-2 max-h-80 max-w-full rounded-md border"
@@ -357,11 +451,25 @@ export const MarkdownContent = React.memo(function MarkdownContent({
     [citationByNumber],
   );
 
+  const citationSourceIds = React.useMemo(() => {
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    for (const citation of citations ?? []) {
+      const id = citation.source_id?.trim();
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        ids.push(id);
+      }
+    }
+    return ids;
+  }, [citations]);
+
   return (
-    <div
-      className={cn("answer-prose text-foreground", streaming && "answer-prose--streaming")}
-      aria-busy={streaming || undefined}
-    >
+    <MarkdownSourceIdsContext.Provider value={citationSourceIds}>
+      <div
+        className={cn("answer-prose text-foreground", streaming && "answer-prose--streaming")}
+        aria-busy={streaming || undefined}
+      >
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath, citationPlugin]}
         rehypePlugins={[
@@ -416,7 +524,8 @@ export const MarkdownContent = React.memo(function MarkdownContent({
       >
         {normalizeExplicitMathDelimiters(content)}
       </ReactMarkdown>
-    </div>
+      </div>
+    </MarkdownSourceIdsContext.Provider>
   );
 });
 

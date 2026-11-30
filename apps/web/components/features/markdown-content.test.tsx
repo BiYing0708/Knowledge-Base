@@ -140,4 +140,27 @@ $7 \\% = 0.34$`);
     expect(html).not.toContain('class="katex"');
   });
 
+  it("treats authenticated source asset images as loadable while keeping bare relative paths unavailable", () => {
+    const html = renderMarkdown(
+      "![图1](/api/v1/sources/src-1/assets/doc.assets/images/page_1.jpg)\n\n![图2](doc.assets/images/page_2.jpg)",
+    );
+
+    expect(html).toContain('data-auth-asset-loading="/api/v1/sources/src-1/assets/doc.assets/images/page_1.jpg"');
+    expect(html).toContain("图片：图2");
+  });
+
+  it("resolves bare relative asset image links when citation source_ids are provided", () => {
+    const html = renderToStaticMarkup(
+      <NextIntlClientProvider locale="zh-CN" timeZone="Asia/Shanghai" messages={messages}>
+        <MarkdownContent
+          content="![图1-1](doc（一）.assets/images/page_2_image_8.jpg)"
+          citations={[{ n: 1, chunk_id: "c1", source_id: "src-1", source_name: "导弹总体设计", heading: "1.2.1 坐标系", snippet: "", score: 1 }]}
+        />
+      </NextIntlClientProvider>,
+    );
+
+    expect(html).toContain(
+      'data-auth-asset-loading="/api/v1/sources/src-1/assets/doc%EF%BC%88%E4%B8%80%EF%BC%89.assets/images/page_2_image_8.jpg"',
+    );
+  });
 });

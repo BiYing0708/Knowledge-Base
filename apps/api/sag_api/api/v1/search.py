@@ -237,18 +237,30 @@ async def _prepare_global_search(
         "event_recall": "ranked_evidence" if is_jev else "vector+chunk" if event_scores else "chunk",
     }
 
+    from sag_api.parsing.mineru_artifacts import rewrite_api_image_links
+
+    rewritten_sections = []
     section_outputs = []
     for section in outcome.sections:
         source = refs.get(section.source_config_id or "")
+        rewritten = (
+            section.model_copy(
+                update={"content": rewrite_api_image_links(section.content, source.id)}
+            )
+            if source and section.content
+            else section
+        )
+        rewritten_sections.append(rewritten)
         section_outputs.append(
             SectionOut(
                 **{
-                    **section.model_dump(),
+                    **rewritten.model_dump(),
                     "source_id": source.id if source else None,
                 },
                 source_name=source.name if source else None,
             )
         )
+    outcome = outcome.model_copy(update={"sections": rewritten_sections})
 
     return _PreparedGlobalSearch(
         sources=sources,
@@ -331,17 +343,26 @@ async def search(
     if published != await published_document_inputs([source]):
         outcome = outcome.model_copy(update={"sections": []})
         graph_fields = {"events": [], "entities": [], "relations": []}
+    from sag_api.parsing.mineru_artifacts import rewrite_api_image_links
+
+    rewritten_sections = [
+        s.model_copy(update={"content": rewrite_api_image_links(s.content, source.id)})
+        if s.content
+        else s
+        for s in outcome.sections
+    ]
     # 对外 source_id = sag 信源 id（可路由 / 取原文），不泄漏引擎内部 id
     return SearchResponse(
         query=outcome.query,
         sections=[
-            SectionOut(**{**s.model_dump(), "source_id": source.id}, source_name=source.name) for s in outcome.sections
+            SectionOut(**{**s.model_dump(), "source_id": source.id}, source_name=source.name)
+            for s in rewritten_sections
         ],
         **graph_fields,
         source_hits=_source_hits(graph_fields["events"]),
         summary=await synthesize_search_answer(
             outcome.query,
-            outcome.sections,
+            rewritten_sections,
             llm=llm,
         ),
         stats={

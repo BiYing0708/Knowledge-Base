@@ -22,6 +22,7 @@ import tempfile
 import zipfile
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import quote, unquote
 
 from sag_api.core.errors import UpstreamError
 
@@ -228,6 +229,85 @@ def rewrite_image_links(markdown: str, assets_dirname: str, files: dict[str, byt
         if normalized in images:
             return f"{prefix}/{normalized}"
         return None
+
+    def markdown_image(match: re.Match[str]) -> str:
+        replaced = resolve(match.group(2))
+        return match.group(0) if replaced is None else f"{match.group(1)}{replaced}{match.group(3)}"
+
+    def html_image(match: re.Match[str]) -> str:
+        replaced = resolve(match.group(3))
+        if replaced is None:
+            return match.group(0)
+        return f"{match.group(1)}{match.group(2)}{replaced}{match.group(4)}"
+
+    return _HTML_IMAGE.sub(html_image, _MARKDOWN_IMAGE.sub(markdown_image, markdown))
+
+
+def _valid_single_segment(value: str) -> bool:
+    return bool(value) and value not in {".", ".."} and "/" not in value and "\\" not in value and "\x00" not in value
+
+
+def _normalize_image_rel_path(image_path: str) -> str | None:
+    if not image_path or "\\" in image_path or image_path.startswith("/") or "\x00" in image_path:
+        return None
+    normalized = posixpath.normpath(image_path)
+    if normalized in {".", ".."} or normalized.startswith(("../", "/")):
+        return None
+    if not normalized.lower().endswith(_IMAGE_EXTENSIONS):
+        return None
+    return normalized
+
+
+def resolve_source_asset_image(
+    upload_dir: str, source_id: str, assets_dir: str, image_path: str
+) -> str | None:
+    """安全解析 ``uploads/<source_id>/<assets_dir>/images/<image_path>``，防止路径穿越。"""
+    if not _valid_single_segment(source_id):
+        return None
+    if not _valid_single_segment(assets_dir) or not assets_dir.endswith(ASSETS_SUFFIX):
+        return None
+    normalized = _normalize_image_rel_path(image_path)
+    if normalized is None:
+        return None
+    source_root = os.path.realpath(os.path.join(upload_dir, source_id))
+    images_root = os.path.realpath(os.path.join(source_root, assets_dir, "images"))
+    candidate = os.path.realpath(os.path.join(images_root, *normalized.split("/")))
+    try:
+        if os.path.commonpath([source_root, images_root]) != source_root:
+            return None
+        if os.path.commonpath([images_root, candidate]) != images_root:
+            return None
+    except ValueError:
+        return None
+    return candidate if os.path.isfile(candidate) else None
+
+
+def rewrite_api_image_links(markdown: str, source_id: str) -> str:
+    """把解析缓存里的相对图片路径 ``<xxx>.assets/images/<file>`` 改写为可鉴权访问的 API 路径。"""
+    if not markdown or not _valid_single_segment(source_id):
+        return markdown
+    encoded_source = quote(source_id, safe="")
+
+    def resolve(target: str) -> str | None:
+        bare = target[1:-1] if target.startswith("<") and target.endswith(">") else target
+        if re.match(r"^(?:https?:|data:|blob:|/api/v1/)", bare, re.IGNORECASE):
+            return None
+        stripped = bare.removeprefix("./")
+        if "/" not in stripped:
+            return None
+        assets_part, sep, rest = stripped.partition("/images/")
+        if not sep:
+            return None
+        decoded_assets = unquote(assets_part)
+        if not _valid_single_segment(decoded_assets) or not decoded_assets.endswith(ASSETS_SUFFIX):
+            return None
+        decoded_image = unquote(rest)
+        normalized_image = _normalize_image_rel_path(decoded_image)
+        if normalized_image is None:
+            return None
+        encoded_assets = quote(decoded_assets, safe="")
+        encoded_image = quote(normalized_image, safe="/")
+        return f"/api/v1/sources/{encoded_source}/assets/{encoded_assets}/images/{encoded_image}"
 
     def markdown_image(match: re.Match[str]) -> str:
         replaced = resolve(match.group(2))

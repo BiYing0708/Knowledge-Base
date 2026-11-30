@@ -144,7 +144,46 @@ async def get_chunk(
                 break
     if chunk is None or await session.scalar(select(Source.is_deleting).where(Source.id == source.id)) is not False:
         raise NotFoundError("原文分块不存在")
-    return {**chunk.model_dump(), "source_id": source.id, "source_name": source.name}
+    from sag_api.parsing.mineru_artifacts import rewrite_api_image_links
+
+    payload = chunk.model_dump()
+    if isinstance(payload.get("content"), str):
+        payload["content"] = rewrite_api_image_links(payload["content"], source.id)
+    return {**payload, "source_id": source.id, "source_name": source.name}
+
+
+@router.get("/{source_id}/assets/{assets_dir}/images/{image_path:path}")
+async def get_source_asset_image(
+    source_id: str,
+    assets_dir: str,
+    image_path: str,
+    _user: User = Depends(get_current_user_or_connector),
+    session: AsyncSession = Depends(get_session),
+):
+    """读取文档解析缓存目录（*.assets/images/*）中的图片资源。"""
+    import mimetypes
+
+    from fastapi.responses import FileResponse
+
+    from sag_api.core.config import settings
+    from sag_api.core.errors import NotFoundError
+    from sag_api.parsing.mineru_artifacts import resolve_source_asset_image
+
+    source = await get_source(session, source_id)
+    if await session.scalar(select(Source.is_deleting).where(Source.id == source.id)) is not False:
+        raise NotFoundError("图片资源不存在")
+    path = resolve_source_asset_image(settings.upload_dir, source.id, assets_dir, image_path)
+    if path is None:
+        raise NotFoundError("图片资源不存在")
+    media_type = mimetypes.guess_type(path)[0] or "application/octet-stream"
+    return FileResponse(
+        path,
+        media_type=media_type,
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, max-age=3600",
+        },
+    )
 
 
 @router.get("/{source_id}/mcp")
