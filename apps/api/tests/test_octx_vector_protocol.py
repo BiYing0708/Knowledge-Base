@@ -106,8 +106,8 @@ def test_role_input_is_canonical_across_unicode_and_newlines() -> None:
     assert input_sha256(rendered) == input_sha256("Café\nTitle\n\nBody\nLine")
 
 
-def test_configured_embedding_identity_uses_the_effective_dimension() -> None:
-    """身份取配置的**生效**维度，默认配置也必须有值。
+def test_configured_embedding_identity_uses_the_effective_dimension_and_vl_protocol() -> None:
+    """身份取配置的生效维度，并只给 Qwen3 VL 标记 DashScope 协议。
 
     引擎资源对象（LimitedEmbeddingAdapter）不暴露模型与维度，身份只能来自配置。
     若默认配置下取不到维度，复制/迁移导入就永远无法复用向量（每个角色都要重新
@@ -119,6 +119,17 @@ def test_configured_embedding_identity_uses_the_effective_dimension() -> None:
     default = configured_embedding_identity(Settings(_env_file=None))
     assert default is not None
     assert default["dimensions"] == 1024
+    assert default["provider"] == "openai-compatible"
+
+    vl = configured_embedding_identity(
+        SimpleNamespace(
+            embedding_model="qwen3-vl-embedding",
+            effective_embedding_base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+            embedding_dimensions=1024,
+        )
+    )
+    assert vl is not None
+    assert vl["provider"] == "dashscope"
 
     explicit = configured_embedding_identity(
         SimpleNamespace(

@@ -54,7 +54,7 @@ SAG 会声明当前可用的操作；缺少的能力不会被调用。删除文�
 
 ## 开发与源码安装
 
-开发或调试插件修改时，在 SAG 源码仓库根目录构建本地包。
+开发或调试插件修改时，在 AIM Knowledge Base 源码仓库根目录构建本地包。
 
 ```sh
 cd integrations/dsh-sag
@@ -78,4 +78,4 @@ dsh --profile web
 
 卸载插件不会删除 SAG 文档。无需删除整个 dsh 配置目录；如果曾手工添加 Cordis 配置，只移除对应插件条目。
 
-源码与独立发布位于 [SAG 仓库](https://github.com/Zleap-AI/SAG/tree/main/integrations/dsh-sag)。需要直接托管 Python 引擎时，参阅[embedded 模式](docs/embedded.md)。
+源码与独立发布位于 [AIM Knowledge Base 仓库](https://github.com/boyanilu/AIM-Knowledge-Base/tree/main/integrations/dsh-sag)。需要直接托管 Python 引擎时，参阅[embedded 模式](docs/embedded.md)。

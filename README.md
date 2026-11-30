@@ -37,7 +37,7 @@ See the [CHANGELOG.md](CHANGELOG.md) for AIM Knowledge Base changes.
 
 ### AIM Knowledge Base in one minute
 
-AIM Knowledge Base is derived from SAG and retains its event-entity indexing and query-time dynamic hyperedge architecture.
+AIM Knowledge Base is derived from [SAG](https://github.com/Zleap-AI/SAG) and retains its event-entity indexing and query-time dynamic hyperedge architecture.
 
 The SAG architecture delivers semantic retrieval and relational reasoning in one system, without maintaining separate traditional RAG and GraphRAG systems or merging two retrieval paths.
 
@@ -112,8 +112,8 @@ This makes incremental writes natural: a new chunk adds its own event, entities,
 Requirements: Docker Desktop, or Docker Engine with Compose v2.
 
 ```bash
-git clone https://github.com/boyanilu/aim-knowledge-base.git
-cd aim-knowledge-base
+git clone https://github.com/boyanilu/AIM-Knowledge-Base.git
+cd AIM-Knowledge-Base
 docker compose up -d --build
 ```
 
@@ -139,6 +139,8 @@ The UI and services still start without model credentials. Embeddings are requir
 
 New model setup suggests `qwen3.8-flash` for generation and `Qwen/Qwen3-Embedding-4B` for embeddings. Upgrades preserve saved model settings and explicit environment values; deployments without an explicit generation model retain the existing runtime default `qwen3.6-flash`. When upgrading an existing BGE index, retain `SAG_EMBEDDING_MODEL=bge-large-en-v1.5`. To switch models, wait for existing indexed documents to finish deleting, change the model, then import them again.
 
+`qwen3-vl-embedding` is also supported for pure-text embeddings; image, video, and other media embedding are not currently included. See [embedding connection requirements](docs/chatbot-connections.md#configuration) for setup.
+
 To make the deployment configuration mandatory, set `SAG_LOCK_LLM_CONFIG=true`. SAG then shows the generation fields as locked in Settings and continues to use the `SAG_LLM_*` values. Change Docker Compose or `.env` and recreate the API container to update a locked configuration. API keys remain deployment-managed and are never returned by the Settings API.
 
 For separate chat and query endpoints, enable **Chatbot LLM** or **Query embedding** in the same Models page. Both are optional and leave document extraction/indexing on the original connections. Query embeddings share the original model and vector dimensions. See [optional chatbot connections](docs/chatbot-connections.md) for deployment settings, credential storage, and recovery.
@@ -155,9 +157,11 @@ File uploads show actual transfer progress. The document list and details show t
 
 PDF files use MinerU when it is configured and fall back to local MarkItDown when it is unavailable or fails. Other Office and text formats use MarkItDown by default.
 
-PDF parsing also supports a self-hosted MinerU 4.x V1 API (`mineru-kit api-server`). Configure `SAG_MINERU_PROVIDER=self_hosted`, `SAG_MINERU_BASE_URL`, and `SAG_DOCUMENT_PARSER=auto` or `mineru` using [`.env.example`](.env.example). Local or private-network endpoints also require `SAG_MINERU_ALLOW_PRIVATE_BASE_URL=true`. Recreate the API container after deployment changes. Previously saved parser/MinerU settings override environment defaults; update those saved values through authenticated `PUT /api/v1/system/model-config` and check the effective configuration before importing PDFs.
-
 You can also switch the parsing method to **AnyDoc** in settings (or set `SAG_DOCUMENT_PARSER=anydoc`): docx/pptx/epub/pdf/csv are converted on this machine by [AnyDoc](https://github.com/firecrawl/anydoc), nothing is uploaded, and no hosted OCR runs. XLS/XLSX retain local MarkItDown conversion to preserve Excel record groups and searchable chunks; the actual parser is recorded. Only files explicitly rejected as unsupported fall back to MarkItDown; other conversion errors are reported as failures. CSV is first decoded with SAG's encoding detection and normalized to UTF-8 before AnyDoc sees it, so non-UTF-8 Chinese CSV does not turn into mojibake. A scanned or image-only PDF is reported as needing OCR for the whole file (with page numbers) — switch to a configured MinerU and reprocess it; no partial text is cached. The default `auto` behaviour is unchanged.
+
+#### Parse PDFs with a local MinerU service
+
+SAG supports a self-hosted MinerU 4.2.3 Tasks API for PDF parsing. See the [MinerU setup guide](docs/mineru-setup.md) for installation, model preparation, service startup, host and Docker configuration, proxy settings, verification, and troubleshooting.
 
 ### Search and verify the source
 

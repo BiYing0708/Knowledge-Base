@@ -11,6 +11,8 @@ from typing import Any
 
 from octx import vector_profile_fingerprint
 
+from sag_api.core.embedding_policy import dashscope_base_url, is_qwen_vl_embedding
+
 logger = logging.getLogger(__name__)
 
 ROLE_TARGETS = {
@@ -118,13 +120,20 @@ def input_sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _embedding_provider(embedding_client: Any) -> str:
+    model = str(getattr(embedding_client, "model", ""))
+    return "dashscope" if is_qwen_vl_embedding(model) else "openai-compatible"
+
+
 def model_fingerprint(embedding_client: Any) -> str:
+    provider = _embedding_provider(embedding_client)
+    base_url = str(getattr(embedding_client, "base_url", "") or "")
     identity = {
-        "implementation": "openai-compatible/1",
+        "implementation": f"{provider}/1",
         "model": str(getattr(embedding_client, "model", "")),
         # The endpoint is hashed, never serialized. This prevents two providers
         # from reusing vectors merely because they expose the same mutable alias.
-        "base_url": str(getattr(embedding_client, "base_url", "") or ""),
+        "base_url": dashscope_base_url(base_url) if base_url and provider == "dashscope" else base_url,
         "dimensions": getattr(embedding_client, "dimensions", None),
     }
     encoded = json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
@@ -137,7 +146,7 @@ def embedding_identity(embedding_client: Any) -> dict[str, Any] | None:
     if not model or dimensions is None:
         return None
     return {
-        "provider": "openai-compatible",
+        "provider": _embedding_provider(embedding_client),
         "model": model,
         "model_fingerprint": model_fingerprint(embedding_client),
         "dimensions": int(dimensions),

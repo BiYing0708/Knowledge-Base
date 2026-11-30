@@ -10,7 +10,7 @@ Dify API → SSRF Proxy → Docker 网络中的 sag:8000 → SAG /api/v1/dify/re
 
 ## 1. 配置 SAG
 
-在 SAG 根目录的 .env 中设置：
+在 AIM Knowledge Base 根目录的 .env 中设置：
 
 ~~~dotenv
 # Dify 专用 API Key。Dify 中必须填写相同的值。
@@ -53,7 +53,7 @@ dify_search_strategy= vector
 docker network ls
 ~~~
 
-默认 Dify Compose 项目名为 docker 时，网络通常是 docker_default。在 SAG 根目录执行：
+默认 Dify Compose 项目名为 docker 时，网络通常是 docker_default。在 AIM Knowledge Base 根目录执行：
 
 ~~~bash
 DIFY_NETWORK_NAME=docker_default \
@@ -132,7 +132,7 @@ SSRF_DEFAULT_READ_TIME_OUT=30
 
 ### 验证：接口鉴权
 
-在 SAG 根目录执行：
+在 AIM Knowledge Base 根目录执行：
 
 ~~~bash
 KEY=$(sed -n 's/^SAG_DIFY_API_KEY=//p' .env)

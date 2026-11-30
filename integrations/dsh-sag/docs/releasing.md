@@ -1,6 +1,6 @@
 # Independent dsh-sag releases
 
-`@zleap-ai/dsh-sag` is maintained in SAG but keeps its own npm version. Plugin `0.2.0` targets dsh `0.2.0-rc.2` and embeds zleap-sag `0.15.0`; SAG's Web/API/Desktop version is independent.
+`@zleap-ai/dsh-sag` is maintained in AIM Knowledge Base but keeps its own npm version. Plugin `0.2.0` targets dsh `0.2.0-rc.2` and embeds zleap-sag `0.15.0`; the application's Web/API/Desktop version is independent.
 
 ## Verify and pack
 
@@ -42,7 +42,9 @@ A not-found response means that version is available; an authentication or netwo
 
 ## Release from GitHub Actions
 
-The independent workflow is `.github/workflows/dsh-sag-release.yml`. It runs the plugin checks, requires a matching plugin tag on SAG main, packs the package and publishes with npm OIDC provenance.
+The independent workflow is `.github/workflows/dsh-sag-release.yml`. It runs the plugin checks, requires a matching plugin tag on the application main branch, packs the package and publishes with npm OIDC provenance.
+
+> **Repository migration note:** The inherited workflow and trusted-publisher configuration below still target `Zleap-AI/SAG`. Migrate the workflow, npm trusted publisher, and this guide together before publishing from `boyanilu/AIM-Knowledge-Base`.
 
 Configure a trusted publisher for `@zleap-ai/dsh-sag` on npm before using this workflow:
 

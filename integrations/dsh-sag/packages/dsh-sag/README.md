@@ -54,7 +54,7 @@ SAG advertises its available operations; missing capabilities are not called. Do
 
 ## Source installation for development
 
-To develop or debug plugin changes, build a local package from the root of your SAG checkout.
+To develop or debug plugin changes, build a local package from the root of your AIM Knowledge Base checkout.
 
 ```sh
 cd integrations/dsh-sag
@@ -78,4 +78,4 @@ dsh --profile web
 
 Removing the plugin does not delete SAG documents. Preserve the rest of your dsh configuration. If you manually added Cordis entries, remove only the plugin's own entries.
 
-Source and independent releases live in the [SAG repository](https://github.com/Zleap-AI/SAG/tree/main/integrations/dsh-sag). To manage the Python engine directly, see [embedded mode](docs/embedded.md).
+Source and independent releases live in the [AIM Knowledge Base repository](https://github.com/boyanilu/AIM-Knowledge-Base/tree/main/integrations/dsh-sag). To manage the Python engine directly, see [embedded mode](docs/embedded.md).

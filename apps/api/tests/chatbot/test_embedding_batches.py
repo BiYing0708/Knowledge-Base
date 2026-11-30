@@ -4,43 +4,56 @@ import json
 
 import httpx
 import pytest
-from openai import AsyncOpenAI
 from zleap.sag.config import EmbeddingConfig
 from zleap.sag.core.adapters import registry
 
 from sag_api.core.chatbot_config import Environment
 
+VL_PATH = "/services/embeddings/multimodal-embedding/multimodal-embedding"
+
 
 @pytest.fixture
 def embedding_http(monkeypatch):
     requests, clients = [], []
-    response_options = {"limit": 20, "fail_batch": None}
+    response_options = {"limit": 20, "fail_batch": None, "response": None}
 
     def respond(request):
         body = json.loads(request.content)
-        requests.append((request, body))
         texts = body["input"]
+        vl_api = request.url.path.endswith(VL_PATH)
+        if vl_api:
+            assert all(set(item) == {"text"} for item in texts["contents"])
+            texts = [item["text"] for item in texts["contents"]]
+        requests.append((request, body, texts))
+        if response_options["response"] is not None:
+            return response_options["response"]
         if len(texts) > response_options["limit"] or len(requests) == response_options["fail_batch"]:
             return httpx.Response(400, json={"error": {"message": "Invalid embedding batch"}})
+        rows = [
+            {"index": index, "embedding": [float(text) if text.isdecimal() else 0.0, 0.0, 1.0]}
+            for index, text in reversed(list(enumerate(texts)))
+        ]
+        if vl_api:
+            return httpx.Response(200, json={"output": {"embeddings": rows}})
         return httpx.Response(
             200,
             json={
                 "object": "list",
                 "model": body["model"],
-                "data": [
-                    {"object": "embedding", "index": index, "embedding": [float(text), 0.0, 1.0]}
-                    for index, text in reversed(list(enumerate(texts)))
-                ],
+                "data": rows,
                 "usage": {"prompt_tokens": len(texts), "total_tokens": len(texts)},
             },
         )
 
-    def create(**kwargs):
-        client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
-        clients.append(client)
-        return AsyncOpenAI(**kwargs, http_client=client)
+    # Keep each SDK in charge of constructing and closing its own HTTP client.
+    init = httpx.AsyncClient.__init__
 
-    monkeypatch.setattr("openai.AsyncOpenAI", create)
+    def init_mock_transport(self, *args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(respond)
+        init(self, *args, **kwargs)
+        clients.append(self)
+
+    monkeypatch.setattr(httpx.AsyncClient, "__init__", init_mock_transport)
     return requests, clients, response_options
 
 
@@ -68,22 +81,31 @@ def create_adapter(isolate, model, endpoint, *, query=False, keyless=False):
 
 @pytest.mark.parametrize("query", [False, True])
 @pytest.mark.parametrize(
-    "model,endpoint,count,limit,sizes",
+    "model,endpoint,count,limit,sizes,path",
     [
-        ("embedding-3", "https://open.bigmodel.cn/api/paas/v4", 65, 64, [64, 1]),
-        ("qwen3.7-text-embedding", "https://dashscope.aliyuncs.com/compatible-mode/v1", 50, 20, [20, 20, 10]),
+        ("embedding-3", "https://open.bigmodel.cn/api/paas/v4", 65, 64, [64, 1], "/embeddings"),
+        (
+            "qwen3.7-text-embedding",
+            "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            50,
+            20,
+            [20, 20, 10],
+            "/embeddings",
+        ),
         (
             "qwen3.7-text-embedding",
             "https://workspace-123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
             21,
             20,
             [20, 1],
+            "/embeddings",
         ),
-        ("text-embedding-v4", "https://dashscope.aliyuncs.com/compatible-mode/v1", 23, 10, [10, 10, 3]),
+        ("qwen3-vl-embedding", "https://proxy.invalid/api/v1", 21, 20, [20, 1], VL_PATH),
+        ("text-embedding-v4", "https://dashscope.aliyuncs.com/compatible-mode/v1", 23, 10, [10, 10, 3], "/embeddings"),
     ],
 )
 async def test_official_batches_preserve_vector_order(
-    isolate, embedding_http, model, endpoint, count, limit, sizes, query
+    isolate, embedding_http, model, endpoint, count, limit, sizes, path, query
 ):
     requests, clients, options = embedding_http
     options["limit"] = limit
@@ -93,13 +115,21 @@ async def test_official_batches_preserve_vector_order(
         async with isolate.scope(query=query):
             vectors = await adapter.batch_generate(texts)
         assert vectors == [[float(index), 0.0, 1.0] for index in range(count)]
-        assert [len(body["input"]) for _, body in requests] == sizes
-        assert [text for _, body in requests for text in body["input"]] == texts
-        assert all(str(request.url) == endpoint + "/embeddings" for request, _ in requests)
-        assert all(body["model"] == model and body["dimensions"] == 3 for _, body in requests)
+        assert [len(batch) for _, _, batch in requests] == sizes
+        assert [text for _, _, batch in requests for text in batch] == texts
+        native = path != "/embeddings"
+        expected_url = (endpoint.replace("/compatible-mode/v1", "/api/v1") if native else endpoint) + path
+        for request, body, _ in requests:
+            assert str(request.url) == expected_url
+            assert request.headers["user-agent"].startswith("dashscope-sdk-python/") == native
+            assert body["model"] == model
+            if native:
+                assert body["parameters"]["dimension"] == 3
+            else:
+                assert body["dimensions"] == 3
         assert all(
             request.headers["authorization"] == ("Bearer query-key" if query else "Bearer durable-key")
-            for request, _ in requests
+            for request, _, _ in requests
         )
     finally:
         await adapter.close()
@@ -108,14 +138,17 @@ async def test_official_batches_preserve_vector_order(
 
 @pytest.mark.parametrize("query", [False, True])
 @pytest.mark.parametrize(
-    "model,endpoint",
+    "model,endpoint,path",
     [
-        ("qwen3.7-text-embedding", "https://api.302ai.cn/v1"),
-        ("embedding-3", "https://api.302ai.cn/v1"),
-        ("custom-embedding", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
+        ("qwen3.7-text-embedding", "https://api.302ai.cn/v1", "/embeddings"),
+        ("team/Qwen3-Embedding-4B", "https://proxy.invalid/relay/v1", "/embeddings"),
+        ("embedding-3", "https://api.302ai.cn/v1", "/embeddings"),
+        ("custom-embedding", "https://dashscope.aliyuncs.com/compatible-mode/v1", "/embeddings"),
     ],
 )
-async def test_other_embedding_services_keep_their_batch_behavior(isolate, embedding_http, model, endpoint, query):
+async def test_other_embedding_services_keep_their_batch_behavior(
+    isolate, embedding_http, model, endpoint, path, query
+):
     requests, _, options = embedding_http
     options["limit"] = 100
     adapter = create_adapter(isolate, model, endpoint, query=query)
@@ -123,7 +156,9 @@ async def test_other_embedding_services_keep_their_batch_behavior(isolate, embed
         async with isolate.scope(query=query):
             vectors = await adapter.batch_generate([str(index) for index in range(65)])
         assert len(vectors) == 65
-        assert [len(body["input"]) for _, body in requests] == [65]
+        assert [len(batch) for _, _, batch in requests] == [65]
+        assert str(requests[0][0].url) == endpoint + path
+        assert requests[0][0].headers["user-agent"].startswith("dashscope-sdk-python/") == (path == VL_PATH)
     finally:
         await adapter.close()
 
@@ -137,8 +172,8 @@ async def test_keyless_query_batches_keep_authorization_absent(isolate, embeddin
         async with isolate.scope(query=True):
             vectors = await adapter.batch_generate([str(index) for index in range(21)])
         assert vectors == [[float(index), 0.0, 1.0] for index in range(21)]
-        assert [len(body["input"]) for _, body in requests] == [20, 1]
-        assert all("authorization" not in request.headers for request, _ in requests)
+        assert [len(batch) for _, _, batch in requests] == [20, 1]
+        assert all("authorization" not in request.headers for request, _, _ in requests)
         assert clients and all(client.is_closed for client in clients)
     finally:
         await adapter.close()
@@ -161,7 +196,45 @@ async def test_failed_sub_batch_does_not_return_partial_vectors_or_request_later
         with pytest.raises(UpstreamError if query else AIError):
             async with isolate.scope(query=query):
                 await adapter.batch_generate([str(index) for index in range(50)])
-        assert [len(body["input"]) for _, body in requests] == [20, 20]
+        assert [len(batch) for _, _, batch in requests] == [20, 20]
     finally:
         await adapter.close()
+    assert clients and all(client.is_closed for client in clients)
+
+
+@pytest.mark.parametrize(
+    "response,expected_code",
+    [
+        (None, None),
+        ({"code": "InvalidApiKey", "message": "provider-secret"}, "EMBEDDING_AUTH_FAILED"),
+        ({"code": "Throttling", "message": "provider-secret"}, "EMBEDDING_UNAVAILABLE"),
+        (
+            {"output": {"embeddings": [{"index": 0, "embedding": [1.0, 2.0]}]}},
+            "EMBEDDING_INVALID_RESPONSE",
+        ),
+    ],
+)
+async def test_qwen_vl_connection_probe_handles_native_responses(
+    isolate, embedding_http, response, expected_code
+):
+    from sag_api.sag.embedding_probe import probe_embedding_connection
+
+    requests, clients, options = embedding_http
+    options["response"] = None if response is None else httpx.Response(200, json=response)
+    configuration = isolate.stock.model_copy(
+        update={
+            "embedding_model": "qwen3-vl-embedding",
+            "embedding_api_key": "test-key",
+            "embedding_base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "embedding_schema_dimensions": 3,
+            "embedding_request_dimensions": 3,
+        }
+    )
+
+    result = await probe_embedding_connection(configuration)
+
+    assert result["ok"] is (expected_code is None)
+    assert result.get("code") == expected_code
+    assert "provider-secret" not in str(result)
+    assert requests[0][0].url.path.endswith(VL_PATH)
     assert clients and all(client.is_closed for client in clients)

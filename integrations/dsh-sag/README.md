@@ -2,7 +2,7 @@
 
 dsh-sag 是 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的 SAG 知识库插件，让 dsh 检索和阅读知识、上传文件、写入笔记并管理文档。
 
-源码在 SAG 仓库中统一维护，npm 包仍为 `@zleap-ai/dsh-sag`，使用独立版本和发布流程。原始导入基线为 dsh-sag `0.1.1` / `15b1363a24b18394dfcd85172fa68d66030b9482`。
+源码在 AIM Knowledge Base 仓库中统一维护，npm 包仍为 `@zleap-ai/dsh-sag`，使用独立版本和发布流程。原始导入基线为 dsh-sag `0.1.1` / `15b1363a24b18394dfcd85172fa68d66030b9482`。
 
 ## 安装和连接
 
@@ -65,7 +65,7 @@ pnpm run check:pack
 
 `check:pack` 使用 `DSH_BIN` 指定的宿主（默认 PATH 中的 dsh），验证干净 profile 的真实 tarball 安装、CLI、Web 起停、错误配置拒绝和 Cordis 共享。Python 测试验证 installed 0.15.0 引擎及 stdio 生命周期；模型服务使用隔离的确定性响应，不能代表外部模型质量。
 
-在 SAG 完整源码中，还可以运行真实后端验收：
+在 AIM Knowledge Base 完整源码中，还可以运行真实后端验收：
 
 ```sh
 uv sync --project ../../apps/api --frozen --extra dev
@@ -75,4 +75,4 @@ node scripts/run-live-sag.mjs
 
 脚本使用临时目录和动态本机端口，启动真实 SAG API 与已发布的 0.15.0 引擎，验证全部 11 个插件工具、上传处理、检索阅读及 API 重启后的连接恢复，结束时停止所创建的服务。它输出证据目录；外部模型由本机确定性响应代替。
 
-插件发布使用 `dsh-sag-v<版本>` 标签，与 SAG 的 `v<版本>` 桌面发布分开。见[独立发布说明](docs/releasing.md)。
+插件发布使用 `dsh-sag-v<版本>` 标签，与 AIM Knowledge Base 的 `v<版本>` 桌面发布分开。见[独立发布说明](docs/releasing.md)。

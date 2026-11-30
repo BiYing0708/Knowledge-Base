@@ -16,6 +16,7 @@ def isolate(monkeypatch):
     stock.llm_model = "stock-model"
     stock.llm_base_url = "https://stock.invalid/v1"
     stock.embedding_api_key = "stock-embedding-key"
+    stock.embedding_model = "stock-embedding-model"
     stock.embedding_base_url = "https://stock-embedding.invalid/v1"
     stock.embedding_schema_dimensions = 3
     stock.embedding_request_dimensions = 3

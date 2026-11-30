@@ -39,6 +39,8 @@ npm run dev
 
 ## 用户下载与更新
 
+> 以下发布与更新说明仍描述继承自 SAG 的实际配置，目标仓库为 `Zleap-AI/SAG`。迁移到 `boyanilu/AIM-Knowledge-Base` 时，必须同步修改发布脚本、Actions、应用更新源和本文，不能只替换文档链接。
+
 正式安装包统一发布在 [`Zleap-AI/SAG` Releases](https://github.com/Zleap-AI/SAG/releases)：
 
 - macOS Apple Silicon：DMG 用于安装，ZIP 与 `latest-mac.yml` 用于应用内更新；

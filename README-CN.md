@@ -37,7 +37,7 @@ AIM Knowledge Base 的版本变更记录请查看 [CHANGELOG.md](CHANGELOG.md)�
 
 ### 一分钟了解 AIM Knowledge Base
 
-AIM Knowledge Base 是基于 SAG 二次开发的知识库应用，沿用其 event-entity 索引与查询时动态超边架构。
+AIM Knowledge Base 是基于 [SAG](https://github.com/Zleap-AI/SAG) 二次开发的知识库应用，沿用其 event-entity 索引与查询时动态超边架构。
 
 SAG 架构在一个系统中同时实现语义检索与关系推理，无需分别维护传统 RAG 和 GraphRAG 两套系统，也无需拼接两路召回结果。
 
@@ -112,8 +112,8 @@ SAG 内部的语义路径和结构路径都是 SAG 自己检索管线的组成�
 准备 Docker Desktop，或 Docker Engine 与 Compose v2。
 
 ```bash
-git clone https://github.com/boyanilu/aim-knowledge-base.git
-cd aim-knowledge-base
+git clone https://github.com/boyanilu/AIM-Knowledge-Base.git
+cd AIM-Knowledge-Base
 docker compose up -d --build
 ```
 
@@ -139,6 +139,8 @@ Docker Compose 或 `.env` 中的 `SAG_LLM_*` 用于提供首次启动时的模�
 
 新配置入口建议生成模型 `qwen3.8-flash`、向量模型 `Qwen/Qwen3-Embedding-4B`。升级会保留已保存的模型设置和显式环境配置；未显式设置生成模型的部署仍沿用原运行默认值 `qwen3.6-flash`。升级已有 BGE 索引时，请保留 `SAG_EMBEDDING_MODEL=bge-large-en-v1.5`；如需切换模型，请先完成已有索引文档的删除，再更换模型并重新导入。
 
+`qwen3-vl-embedding` 也支持纯文本向量化，当前不处理图片、视频等其他模态的输入。端点配置要求详见[向量连接配置](docs/chatbot-connections.md#configuration)。
+
 如需由部署环境强制统一配置，请设置 `SAG_LOCK_LLM_CONFIG=true`。SAG 会在设置页明确显示生成模型字段已锁定，并持续使用 `SAG_LLM_*` 的值。此时请修改 Docker Compose 或 `.env`，再重新创建 API 容器使改动生效。API Key 始终由部署环境管理，Settings API 不会返回密钥明文。
 
 如需分别配置聊天和查询端点，可以在同一模型设置页启用 **Chatbot LLM** 或 **Query embedding**。两者均为可选配置，文档抽取和索引仍使用原始连接。查询向量沿用原始模型与向量维度。部署设置、凭据存储和恢复方法详见[可选 Chatbot 连接](docs/chatbot-connections.md)。
@@ -155,9 +157,11 @@ Docker Compose 或 `.env` 中的 `SAG_LLM_*` 用于提供首次启动时的模�
 
 PDF 在 MinerU 配置完整时优先使用 MinerU；未配置或解析失败时自动回退本地 MarkItDown。其他 Office 和文本格式默认使用 MarkItDown。
 
-PDF 解析也支持自托管 MinerU 4.x V1 API（`mineru-kit api-server`）。参照 [`.env.example`](.env.example)，配置 `SAG_MINERU_PROVIDER=self_hosted`、`SAG_MINERU_BASE_URL`，并将 `SAG_DOCUMENT_PARSER` 设为 `auto` 或 `mineru`。本机或内网地址还需显式设置 `SAG_MINERU_ALLOW_PRIVATE_BASE_URL=true`。修改部署配置后重新创建 API 容器。此前在界面保存的解析器/MinerU 配置会覆盖环境默认值；请通过鉴权 `PUT /api/v1/system/model-config` 更新已保存的值，并在导入 PDF 前核对实际生效配置。
-
 也可以在设置页把解析方式切换为 **AnyDoc**（或设置 `SAG_DOCUMENT_PARSER=anydoc`）：docx/pptx/epub/pdf/csv 在本机由 [AnyDoc](https://github.com/firecrawl/anydoc) 转换，文件不上传、不调用托管 OCR；xls/xlsx 沿用本机 MarkItDown 转换，以保留引擎的 Excel 记录组和检索切片，并记录实际解析器。仅 AnyDoc 明确不支持的文件回退 MarkItDown，其他转换错误直接报告失败。CSV 先按 SAG 的编码识别规范成 UTF-8 再交给 AnyDoc，避免非 UTF-8 中文出现乱码。扫描版或图文混排 PDF 会被整体提示需要 OCR（保留页码），此时请用已配置的 MinerU 重新处理；该路径不缓存部分文本。`auto` 默认规则保持不变。
+
+#### 使用本地 MinerU 服务解析 PDF
+
+SAG 支持通过自托管 MinerU 4.2.3 Tasks API 解析 PDF。安装、模型准备、服务启动、宿主机与 Docker 配置、代理设置、验证和故障排查统一见 [MinerU 部署指南](docs/mineru-setup.md)。
 
 ### 检索并核对原文
 

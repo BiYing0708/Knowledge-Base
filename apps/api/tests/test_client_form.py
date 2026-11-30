@@ -1,5 +1,7 @@
 """v0.3 客户端形态后端：默认 agent、近期动态、文档原文端点。全程离线。"""
 
+from unittest.mock import AsyncMock
+
 import httpx
 import pytest
 
@@ -22,6 +24,18 @@ async def _register(c, email):
     r = await c.post("/api/v1/auth/register", json={"email": email, "password": "password123"})
     assert r.status_code == 201, r.text
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("name", "expected"), [("AIMworker", "AIDesigner"), ("My assistant", "My assistant")])
+async def test_default_agent_rename_preserves_custom_settings(name, expected):
+    from sag_api.db.models import Agent
+    from sag_api.services.agent_domain import get_default_agent
+
+    session = AsyncMock()
+    session.scalar.return_value = Agent(name=name, is_default=True, avatar="HQ", persona={"greeting": "Hi!"})
+    agent = await get_default_agent(session)
+    assert (agent.name, agent.avatar, agent.persona) == (expected, "HQ", {"greeting": "Hi!"})
 
 
 @pytest.mark.asyncio
@@ -53,7 +67,7 @@ async def test_default_agent_activity_and_document_file():
             a1 = (await c.get("/api/v1/agents/default", headers=A)).json()
             a2 = (await c.get("/api/v1/agents/default", headers=A)).json()
             assert a1["id"] == a2["id"] and a1["is_default"] is True
-            assert a1["name"] == "Zleap" and a1["avatar"] == "AI"
+            assert a1["name"] == "AIDesigner" and a1["avatar"] == "AI"
             async with SessionLocal() as s:
                 defaults = (
                     (await s.execute(select(Agent).where(Agent.is_default.is_(True))))

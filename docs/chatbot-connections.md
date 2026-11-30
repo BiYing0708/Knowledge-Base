@@ -6,12 +6,13 @@ and interactive queries. Settings → Models offers two independent switches:
 - **Chatbot LLM** selects a separate provider, model, endpoint, and optional API key
   for answer generation, tool turns, history compression, and query-side LLM work.
   It uses OpenAI-compatible Chat Completions or Responses API, Anthropic, and Gemini.
-- **Query embedding** selects a separate OpenAI-compatible endpoint and optional
-  API key for retrieval. Document embeddings continue using the original endpoint.
+- **Query embedding** selects a separate endpoint and optional API key for retrieval.
+  Document embeddings continue using the original endpoint. The separate endpoint
+  must support the protocol required by the original embedding model.
 
 Both switches default to disabled. Original model settings remain the source for
 extraction/indexing, and disabling either switch restores its original connection.
-This feature does not add a new provider protocol or change stored vectors.
+The switches themselves do not change stored vectors.
 
 ## Configuration
 
@@ -47,6 +48,24 @@ unsupported `dimensions` parameter. Independent query model/dimension settings a
 unsupported. Returned vector count, dimensions, and finite numeric values are
 validated. The administrator must select an endpoint with the same model and vector
 space; equal dimensions alone do not establish compatibility.
+
+Only `qwen3-vl-embedding` selects the official DashScope SDK for indexing,
+queries, and connection tests. Other model names, including Qwen text and
+namespaced models, keep the OpenAI-compatible adapter and their existing batch
+behavior.
+
+For `qwen3-vl-embedding`, set the embedding base URL to
+`https://dashscope.aliyuncs.com/compatible-mode/v1` (mapped to
+`https://dashscope.aliyuncs.com/api/v1`) or directly to the latter native URL,
+and configure the corresponding DashScope API key. Pure text is sent through
+the native multimodal embedding API in batches of at most 20 entries. A custom
+host must implement the same native API; an OpenAI-only gateway cannot serve
+this route.
+
+Changing embedding models changes the vector space even when the dimensions
+stay at 1024. After switching to or from `qwen3-vl-embedding`, reprocess and
+rebuild all knowledge-base vectors before retrieval; do not mix old and new
+model vectors.
 
 The separate LLM inherits original tuning unless deployment variables override it:
 `SAG_CHATBOT_LLM_TEMPERATURE`, `MAX_TOKENS`, `CONTEXT_WINDOW`, `TIMEOUT_MS`,

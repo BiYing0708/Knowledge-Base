@@ -202,7 +202,7 @@
     "waitingRetry": "Waiting for background retry"
   },
   "AppSidebar": {
-    "brandTagline": "Knowledge Agent",
+    "brandTagline": "knowledge base",
     "localIdentity": "Local identity",
     "identitySettings": "Local identity settings",
     "signOut": "Return to launch page",
