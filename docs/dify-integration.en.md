@@ -10,7 +10,7 @@ One Dify external knowledge base maps to one SAG source (source.id).
 
 ## 1. Configure SAG
 
-Set these values in the SAG repository root .env file:
+Set these values in the AIM Knowledge Base repository root .env file:
 
 ~~~dotenv
 # Dedicated key for Dify. Dify must use the same value.
@@ -53,7 +53,7 @@ Find the Dify network name:
 docker network ls
 ~~~
 
-The default is usually docker_default. From the SAG repository root:
+The default is usually docker_default. From the AIM Knowledge Base repository root:
 
 ~~~bash
 DIFY_NETWORK_NAME=docker_default \
@@ -132,7 +132,7 @@ Do not append /retrieval; Dify does it automatically. Do not use localhost or HT
 
 ### Verify: endpoint authentication
 
-From the SAG repository root:
+From the AIM Knowledge Base repository root:
 
 ~~~bash
 KEY=$(sed -n 's/^SAG_DIFY_API_KEY=//p' .env)

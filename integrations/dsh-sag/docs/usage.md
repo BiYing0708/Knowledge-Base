@@ -2,7 +2,7 @@
 
 [简体中文](usage.zh.md) · [Integration overview](../README.md)
 
-`@zleap-ai/dsh-sag` lets DeepSeek Harness search and read your SAG knowledge base, upload files, save text, and manage sources and documents. Its source is maintained in SAG, with independent npm versions and releases.
+`@zleap-ai/dsh-sag` lets DeepSeek Harness search and read your SAG knowledge base, upload files, save text, and manage sources and documents. Its source is maintained in AIM Knowledge Base, with independent npm versions and releases.
 
 The default `local` mode connects to a running SAG application. It uses SAG REST operations and checks retrieval capabilities through MCP; no Python runtime is needed in dsh.
 
@@ -88,7 +88,7 @@ Prepare Python 3.11+, uv, the engine environment and namespace configuration usi
 
 ## Source installation for development
 
-To develop or debug plugin changes, build a local package from the root of your SAG checkout.
+To develop or debug plugin changes, build a local package from the root of your AIM Knowledge Base checkout.
 
 ```sh
 cd integrations/dsh-sag

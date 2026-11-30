@@ -6,7 +6,7 @@ embedded 模式面向需要由 DeepSeek Harness 0.2.0-rc.2 直接启动 `zleap-s
 
 需要 Python 3.11+ 和 `uv`。先按插件 README 将当前源码构建的包安装到目标 profile；新版本公开发布前，请使用本地打包结果。
 
-在 SAG 仓库的插件目录中可以直接准备运行时：
+在 AIM Knowledge Base 仓库的插件目录中可以直接准备运行时：
 
 ```sh
 cd integrations/dsh-sag
