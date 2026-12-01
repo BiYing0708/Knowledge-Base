@@ -170,6 +170,51 @@ def _append_current_scene(
     return result
 
 
+def build_run_messages(
+    messages, *, names, sources, scoped: bool, knowledge_only: bool, warnings, web_search_configured: bool,
+) -> list[dict[str, Any]]:
+    """Add the same per-turn tool and evidence instructions for all Agent hosts."""
+    scene_notes: list[str] = []
+    if warnings:
+        unavailable = "、".join(warning.get("server", "MCP") for warning in warnings)
+        scene_notes.append(
+            f"部分挂载工具本轮不可用：{unavailable}。若当前任务依赖这些能力，"
+            "必须明确说明暂时无法核验，不得用模型记忆替代实时或外部事实。"
+        )
+    if knowledge_only:
+        offline_rule = (
+            "本轮联网已关闭，只能使用已挂载的本地知识库和必要系统工具；"
+            "不得调用或声称使用网页、MCP 或其他外部搜索。联网关闭不代表每轮都要检索；"
+            "仅当回答依赖知识性事实时，必须先调用 search_context，只根据工具返回的原文证据"
+            "回答并保留引用；"
+            "证据不足时明确说明知识库中没有足够依据，不得使用模型自身知识补充。"
+        )
+        if "search_context" not in names:
+            offline_rule = (
+                "本轮联网已关闭，且当前 Agent 没有可检索的本地知识库；只允许使用必要系统工具。"
+                "不得调用或声称使用网页、MCP、其他外部搜索或模型自身知识来补充知识性事实；"
+                "问题依赖外部或知识库资料时，应明确说明当前没有可用依据。"
+            )
+        scene_notes.append(offline_rule)
+    elif web_search_configured:
+        scene_notes.append(
+            "本轮联网已开启。凡回答依赖实时、最新或外部事实，必须调用 web_search 获取网页证据，"
+            "并在结论附近保留可点击的 Markdown 来源链接；search_context 只用于用户的本地知识库，"
+            "不得用它代替互联网搜索。需要最新信息时，查询中应包含绝对日期，并将 time_range 设为 "
+            "day 或 week；搜索摘要不足以核验精确结论时，必须用 open_webpage 打开最相关的可信来源。"
+            "web_search 或 open_webpage 已成功返回结果后，不得声称无法联网、无法访问实时信息或无法访问网页；"
+            "如果结果不够新或不足以支持结论，只能明确说明本次搜索没有找到足以核验的结果，并说明证据日期，"
+            "不得把证据不足描述成系统能力不足。"
+        )
+    if scoped and sources:
+        scene_notes.append(
+            "用户已通过 @ 将本轮知识范围限定为："
+            + "、".join(source.name for source in sources)
+            + "。问题涉及资料时必须先调用 search_context，并只依据返回证据作答。"
+        )
+    return _append_current_scene(list(messages), scene_notes)
+
+
 def _finalize_answer_citations(
     answer: str,
     citations: list[dict[str, Any]],
@@ -319,6 +364,33 @@ def _build_external_citations(
     return citations
 
 
+def finalize_run_answer(
+    answer: str, citations: list[dict], external_references: list[dict],
+) -> tuple[str, list[dict]]:
+    """Finalize the same claim-level and run-level evidence for every host."""
+    canonical_answer, internal_citations = _finalize_answer_citations(
+        answer,
+        citations,
+    )
+    external_start = (
+        max(
+            (
+                citation["n"]
+                for citation in internal_citations
+                if isinstance(citation.get("n"), int) and not isinstance(citation.get("n"), bool)
+            ),
+            default=0,
+        )
+        + 1
+    )
+    external_citations = _build_external_citations(
+        canonical_answer,
+        external_references,
+        start_n=external_start,
+    )
+    return canonical_answer, [*internal_citations, *external_citations]
+
+
 @dataclass(frozen=True, slots=True)
 class AgentStreamEvent:
     """Versioned runtime event ready for an HTTP/WebSocket transport."""
@@ -340,7 +412,9 @@ def _enabled_tool_names(agent, *, has_sources: bool = False, knowledge_only: boo
     return list(dict.fromkeys([*_ALWAYS_TOOLS, *knowledge_tools, *_WEB_TOOLS, *configured]))
 
 
-def _adapt_tool(host_tool, host_context: HostToolContext, citations: list[dict]) -> AgentTool:
+def _adapt_tool(
+    host_tool, host_context: HostToolContext, citations: list[dict], *, citation_offset: int = 0,
+) -> AgentTool:
     name = host_tool.meta.name
     timeout_seconds = None
     if name == "search_context":
@@ -367,7 +441,7 @@ def _adapt_tool(host_tool, host_context: HostToolContext, citations: list[dict])
         context,
     ) -> RuntimeToolResult:
         context.cancellation.raise_if_cancelled()
-        host_context.citation_offset = len(citations)
+        host_context.citation_offset = citation_offset + len(citations)
         result = await host_tool.invoke(dict(arguments), host_context)
         sections = result.data.get("sections")
         graph = result.data.get("_graph")

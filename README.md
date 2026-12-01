@@ -249,6 +249,8 @@ dsh --profile web
 
 Ask dsh: “Search SAG for the upload limit and cite the original text.” See the [plugin usage guide](integrations/dsh-sag/docs/usage.md) for connection options and supported capabilities.
 
+For the web Agent’s question-answering policy with the current Harness model, install the separate `dsh-aim-qa` plugin for Harness `0.2.2-rc.5`. It adds the `/aim` command and requires the matching AIM API. [Installation and usage (Chinese)](docs/dsh-aim-qa.md)
+
 ### Use SAG as a model (OpenAI-compatible)
 
 SAG exposes an OpenAI Chat Completions endpoint with the same retrieval and citation behavior as the built-in chat:

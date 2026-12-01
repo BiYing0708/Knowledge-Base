@@ -87,45 +87,11 @@ async def generate_stream(
             host_tools = [tool_registry.get(name) for name in names if tool_registry.has(name)]
             host_tools.extend(mcp_bundle.tools)
             tools = tuple(_adapt_tool(tool, host_context, citations) for tool in host_tools)
-            scene_notes: list[str] = []
-            if mcp_bundle.warnings:
-                unavailable = "、".join(warning.get("server", "MCP") for warning in mcp_bundle.warnings)
-                scene_notes.append(
-                    f"部分挂载工具本轮不可用：{unavailable}。若当前任务依赖这些能力，"
-                    "必须明确说明暂时无法核验，不得用模型记忆替代实时或外部事实。"
-                )
-            if knowledge_only:
-                offline_rule = (
-                    "本轮联网已关闭，只能使用已挂载的本地知识库和必要系统工具；"
-                    "不得调用或声称使用网页、MCP 或其他外部搜索。联网关闭不代表每轮都要检索；"
-                    "仅当回答依赖知识性事实时，必须先调用 search_context，只根据工具返回的原文证据"
-                    "回答并保留引用；"
-                    "证据不足时明确说明知识库中没有足够依据，不得使用模型自身知识补充。"
-                )
-                if "search_context" not in names:
-                    offline_rule = (
-                        "本轮联网已关闭，且当前 Agent 没有可检索的本地知识库；只允许使用必要系统工具。"
-                        "不得调用或声称使用网页、MCP、其他外部搜索或模型自身知识来补充知识性事实；"
-                        "问题依赖外部或知识库资料时，应明确说明当前没有可用依据。"
-                    )
-                scene_notes.append(offline_rule)
-            elif WebSearchTool.configured():
-                scene_notes.append(
-                    "本轮联网已开启。凡回答依赖实时、最新或外部事实，必须调用 web_search 获取网页证据，"
-                    "并在结论附近保留可点击的 Markdown 来源链接；search_context 只用于用户的本地知识库，"
-                    "不得用它代替互联网搜索。需要最新信息时，查询中应包含绝对日期，并将 time_range 设为 "
-                    "day 或 week；搜索摘要不足以核验精确结论时，必须用 open_webpage 打开最相关的可信来源。"
-                    "web_search 或 open_webpage 已成功返回结果后，不得声称无法联网、无法访问实时信息或无法访问网页；"
-                    "如果结果不够新或不足以支持结论，只能明确说明本次搜索没有找到足以核验的结果，并说明证据日期，"
-                    "不得把证据不足描述成系统能力不足。"
-                )
-            if plan.source_ids and sources:
-                scene_notes.append(
-                    "用户已通过 @ 将本轮知识范围限定为："
-                    + "、".join(source.name for source in sources)
-                    + "。问题涉及资料时必须先调用 search_context，并只依据返回证据作答。"
-                )
-            run_messages = _append_current_scene(list(plan.messages), scene_notes)
+            run_messages = build_run_messages(
+                plan.messages, names=names, sources=sources, scoped=bool(plan.source_ids),
+                knowledge_only=knowledge_only, warnings=mcp_bundle.warnings,
+                web_search_configured=not knowledge_only and WebSearchTool.configured(),
+            )
             # Freeze the actual initial input before the runtime appends model
             # output and tool-result messages. This is the only content the UI
             # may describe as the model's starting context.
@@ -253,27 +219,9 @@ async def generate_stream(
                     else:
                         trace.append({"kind": "answer", "step": event.turn, "ms": duration})
                 elif event.type == EventType.RUN_COMPLETED:
-                    canonical_answer, internal_citations = _finalize_answer_citations(
-                        str(payload.get("output") or ""),
-                        citations,
+                    canonical_answer, canonical_citations = finalize_run_answer(
+                        str(payload.get("output") or ""), citations, external_references,
                     )
-                    external_start = (
-                        max(
-                            (
-                                citation["n"]
-                                for citation in internal_citations
-                                if isinstance(citation.get("n"), int) and not isinstance(citation.get("n"), bool)
-                            ),
-                            default=0,
-                        )
-                        + 1
-                    )
-                    external_citations = _build_external_citations(
-                        canonical_answer,
-                        external_references,
-                        start_n=external_start,
-                    )
-                    canonical_citations = [*internal_citations, *external_citations]
                     message_id = None
                     if thread_id is not None:
                         message_id = await persist_answer(
@@ -340,9 +288,13 @@ from sag_api.services.agent_tooling import (  # noqa: E402
     _finalize_answer_citations,
     _initial_tool_choice,
     _stream_event,
+    build_run_messages,
+    finalize_run_answer,
 )
 
 __all__ = [
     "AgentStreamEvent",
+    "_append_current_scene",
+    "_build_external_citations",
     "generate_stream",
 ]

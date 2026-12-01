@@ -1,0 +1,21 @@
+{
+  "name": "dsh-aim-qa",
+  "version": "0.1.0",
+  "description": "AIM knowledge question answering with the active DeepSeek Harness model",
+  "type": "module",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./package.json": "./package.json",
+    "./cordis.patch.yml": "./cordis.patch.yml"
+  },
+  "files": ["src", "cordis.patch.yml", "README.md"],
+  "license": "MIT",
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
+  "engines": { "node": ">=24" },
+  "dependencies": {
+    "zod": "4.6.6"
+  },
+  "peerDependencies": { "@deepseek-ai/dsh-llm": "0.2.2-rc.5" },
+  "scripts": { "test": "node --test" }
+}

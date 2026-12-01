@@ -249,6 +249,8 @@ dsh --profile web
 
 在 dsh 中说：“在 SAG 中查找上传限制，并给出原文依据。”连接方式和插件能力详见[插件使用指南](integrations/dsh-sag/docs/usage.zh.md)。
 
+如需让当前 Harness 模型按 AIM 网页助手的策略检索和作答，可在 Harness `0.2.2-rc.5` 中安装独立的 `dsh-aim-qa` 插件，配合相应版本的 AIM 后端使用 `/aim` 提问。[安装与使用](docs/dsh-aim-qa.md)
+
 ### 作为模型被调用（OpenAI 兼容）
 
 SAG 暴露一个 OpenAI Chat Completions 端点，检索与引用行为和站内对话一致：

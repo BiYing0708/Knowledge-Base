@@ -13,6 +13,7 @@ from sag_api.api.v1 import (
     knowledge,
     octx,
     openai,
+    qa,
     search,
     sources,
     storage_bootstrap,  # [storage-bootstrap]
@@ -31,6 +32,7 @@ for _module in (
     jobs,
     search,
     agents,
+    qa,
     openai,
     activity,
     attachments,
