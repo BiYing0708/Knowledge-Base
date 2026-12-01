@@ -7,6 +7,9 @@ import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { API_BASE } from "@/lib/api";
+import { getToken } from "@/lib/auth";
 import { splitMarkdownBlocks } from "@/lib/markdown-blocks";
 import type { Citation } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -305,27 +308,195 @@ function rehypeMathLiteralPercent() {
   };
 }
 
+const AUTH_ASSET_IMAGE_RE = /^\/api\/v1\/sources\/[^/]+\/assets\/[^/]+\/images\/.+/;
+const RELATIVE_ASSET_IMAGE_RE = /^(?:\.\/)?([^/\\]+\.assets)\/images\/(.+)$/;
+const authAssetBlobCache = new Map<string, {
+  readers: number;
+  controller: AbortController;
+  url: Promise<string | null>;
+}>();
+const MarkdownLinkContext = React.createContext<{
+  sourceIds: readonly string[];
+  citationByNumber: ReadonlyMap<string, Citation>;
+  onCitationClick?: (citation: Citation) => void;
+}>({ sourceIds: [], citationByNumber: new Map() });
+
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function buildAuthAssetCandidates(src: string, sourceIds: readonly string[]): string[] {
+  if (AUTH_ASSET_IMAGE_RE.test(src)) {
+    return [src];
+  }
+  const match = RELATIVE_ASSET_IMAGE_RE.exec(src);
+  if (!match || sourceIds.length === 0) {
+    return [];
+  }
+  const assetsDir = encodeURIComponent(safeDecode(match[1]));
+  const imagePath = safeDecode(match[2])
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+  return sourceIds.map(
+    (sourceId) => `/api/v1/sources/${encodeURIComponent(sourceId)}/assets/${assetsDir}/images/${imagePath}`,
+  );
+}
+
+function resolveAuthAssetUrl(src: string): string {
+  const apiRoot = API_BASE.replace(/\/api\/v1\/?$/, "");
+  return `${apiRoot}${src}`;
+}
+
+async function downloadAssetImage(candidate: string, signal: AbortSignal): Promise<string | null> {
+  try {
+    const token = getToken();
+    const response = await fetch(resolveAuthAssetUrl(candidate), {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      signal,
+    });
+    if (!response.ok) return null;
+    const blob = await response.blob();
+    return signal.aborted ? null : URL.createObjectURL(blob);
+  } catch {
+    return null;
+  }
+}
+
+function retainAssetImage(candidate: string) {
+  let entry = authAssetBlobCache.get(candidate);
+  if (!entry) {
+    const controller = new AbortController();
+    entry = { readers: 0, controller, url: downloadAssetImage(candidate, controller.signal) };
+    authAssetBlobCache.set(candidate, entry);
+  }
+  const shared = entry;
+  shared.readers++;
+  return {
+    url: shared.url,
+    release() {
+      if (--shared.readers > 0) return;
+      authAssetBlobCache.delete(candidate);
+      shared.controller.abort();
+      void shared.url.then((url) => { if (url) URL.revokeObjectURL(url); });
+    },
+  };
+}
+
 function MdImage(props: React.ImgHTMLAttributes<HTMLImageElement>) {
   const t = useTranslations("Markdown");
+  const { sourceIds } = React.useContext(MarkdownLinkContext);
   const [broken, setBroken] = React.useState(false);
   const src = typeof props.src === "string" ? props.src : "";
+  const authCandidates = React.useMemo(
+    () => buildAuthAssetCandidates(src, sourceIds),
+    [src, sourceIds],
+  );
+  const isAuthAsset = authCandidates.length > 0;
   const external = /^(https?:|data:|blob:)/.test(src);
-  if (broken || !external) {
+  const [loaded, setLoaded] = React.useState<{ candidate: string; url: string } | null>(null);
+  const blobSrc = loaded && authCandidates.includes(loaded.candidate) ? loaded.url : null;
+
+  React.useEffect(() => {
+    setBroken(false);
+    setLoaded(null);
+    if (!isAuthAsset) return;
+    let alive = true;
+    let current: ReturnType<typeof retainAssetImage> | undefined;
+    void (async () => {
+      for (const candidate of authCandidates) {
+        current = retainAssetImage(candidate);
+        const url = await current.url;
+        if (!alive) return;
+        if (url) {
+          setLoaded({ candidate, url });
+          return;
+        }
+        current.release();
+        current = undefined;
+      }
+      setBroken(true);
+    })();
+    return () => {
+      alive = false;
+      current?.release();
+    };
+  }, [authCandidates, isAuthAsset]);
+
+  if (broken || (!external && !isAuthAsset)) {
     return (
       <span className="my-1 inline-flex max-w-full items-center gap-1.5 rounded-md border border-dashed bg-muted/40 px-2 py-1 text-xs text-muted-foreground">
         {t("imageUnavailable", { alt: props.alt ?? "" })}
       </span>
     );
   }
+  if (isAuthAsset && !blobSrc) {
+    return (
+      <span
+        data-auth-asset-loading={authCandidates[0]}
+        className="my-2 block h-40 w-64 max-w-full animate-pulse rounded-md border bg-muted/60"
+      />
+    );
+  }
   // eslint-disable-next-line @next/next/no-img-element
   return (
     <img
       {...props}
+      src={isAuthAsset ? (blobSrc ?? undefined) : src}
       alt={props.alt ?? t("image")}
       onError={() => setBroken(true)}
-      className="my-2 max-h-80 max-w-full rounded-md border"
+      className={cn("my-2 max-h-80 max-w-full rounded-md border", props.className)}
     />
   );
+}
+
+function MdLink({ href, children, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) {
+  const t = useTranslations("Markdown");
+  const { sourceIds, citationByNumber, onCitationClick } = React.useContext(MarkdownLinkContext);
+  const citationMatch = href?.match(/^#citation-(\d+)$/);
+  if (citationMatch) {
+    const n = citationMatch[1];
+    const citation = citationByNumber.get(n);
+    return (
+      <button
+        type="button"
+        disabled={!citation}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (citation) onCitationClick?.(citation);
+        }}
+        className={cn(
+          "relative -top-px mx-0.5 inline-flex size-[18px] items-center justify-center rounded-full bg-muted font-mono text-[10px] font-semibold leading-none text-muted-foreground no-underline outline-none transition-colors align-baseline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
+          citation ? "cursor-pointer hover:bg-muted-foreground/20 hover:text-foreground" : "cursor-default opacity-60",
+        )}
+        aria-label={citation ? t("openSource", { number: n }) : t("source", { number: n })}
+        title={citation?.heading || t("source", { number: n })}
+      >
+        {children}
+      </button>
+    );
+  }
+  if (href && buildAuthAssetCandidates(href, sourceIds).length > 0) {
+    return (
+      <Dialog>
+        <DialogTrigger asChild>
+          <button type="button" title={props.title} className="cursor-pointer text-start underline underline-offset-2">
+            {children}
+          </button>
+        </DialogTrigger>
+        <DialogContent aria-describedby={undefined} className="w-[95vw] max-w-5xl">
+          <DialogTitle>{props.title || t("image")}</DialogTitle>
+          <MdImage src={href} alt={props.title || t("image")} className="mx-auto max-h-[75vh] object-contain" />
+        </DialogContent>
+      </Dialog>
+    );
+  }
+  return <a href={href} target="_blank" rel="noopener noreferrer" {...props}>{children}</a>;
 }
 
 export const MarkdownContent = React.memo(function MarkdownContent({
@@ -339,7 +510,6 @@ export const MarkdownContent = React.memo(function MarkdownContent({
   onCitationClick?: (citation: Citation) => void;
   streaming?: boolean;
 }) {
-  const t = useTranslations("Markdown");
   const citationByNumber = React.useMemo(() => {
     return new Map(
       (citations ?? [])
@@ -357,11 +527,29 @@ export const MarkdownContent = React.memo(function MarkdownContent({
     [citationByNumber],
   );
 
+  const citationSourceIds = React.useMemo(() => {
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    for (const citation of citations ?? []) {
+      const id = citation.source_id?.trim();
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        ids.push(id);
+      }
+    }
+    return ids;
+  }, [citations]);
+
+  const linkContext = React.useMemo(
+    () => ({ sourceIds: citationSourceIds, citationByNumber, onCitationClick }),
+    [citationSourceIds, citationByNumber, onCitationClick],
+  );
   return (
-    <div
-      className={cn("answer-prose text-foreground", streaming && "answer-prose--streaming")}
-      aria-busy={streaming || undefined}
-    >
+    <MarkdownLinkContext.Provider value={linkContext}>
+      <div
+        className={cn("answer-prose text-foreground", streaming && "answer-prose--streaming")}
+        aria-busy={streaming || undefined}
+      >
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath, citationPlugin]}
         rehypePlugins={[
@@ -377,46 +565,12 @@ export const MarkdownContent = React.memo(function MarkdownContent({
             },
           ],
         ]}
-        components={{
-          img: MdImage,
-          a: ({ href, children, ...props }) => {
-            const citationMatch = href?.match(/^#citation-(\d+)$/);
-            if (citationMatch) {
-              const n = citationMatch[1];
-              const citation = citationByNumber.get(n);
-              return (
-                <button
-                  type="button"
-                  disabled={!citation}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    if (citation) onCitationClick?.(citation);
-                  }}
-                  className={cn(
-                    "relative -top-px mx-0.5 inline-flex size-[18px] items-center justify-center rounded-full bg-muted font-mono text-[10px] font-semibold leading-none text-muted-foreground no-underline outline-none transition-colors align-baseline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
-                    citation
-                      ? "cursor-pointer hover:bg-muted-foreground/20 hover:text-foreground"
-                      : "cursor-default opacity-60",
-                  )}
-                  aria-label={citation ? t("openSource", { number: n }) : t("source", { number: n })}
-                  title={citation?.heading || t("source", { number: n })}
-                >
-                  {children}
-                </button>
-              );
-            }
-            return (
-              <a href={href} target="_blank" rel="noopener noreferrer" {...props}>
-                {children}
-              </a>
-            );
-          },
-        }}
+        components={{ img: MdImage, a: MdLink }}
       >
         {normalizeExplicitMathDelimiters(content)}
       </ReactMarkdown>
-    </div>
+      </div>
+    </MarkdownLinkContext.Provider>
   );
 });
 

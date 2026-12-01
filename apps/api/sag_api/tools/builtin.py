@@ -94,16 +94,27 @@ def knowledge_search_strategy(persona: dict[str, Any], configuration: Any = sett
     return value
 
 
-def _format_sections(sections: list, offset: int = 0, events: list | None = None) -> str:
+def _format_sections(
+    sections: list[RetrievedSection],
+    offset: int = 0,
+    events: list | None = None,
+    *,
+    source_refs: dict[str, dict[str, str]],
+) -> str:
     if not sections:
         return "（无相关资料）"
+    from sag_api.parsing.mineru_artifacts import rewrite_api_image_links
+
     event_refs = _events_by_section(events)
     blocks = []
     for i, s in enumerate(sections, start=1 + offset):
+        source_config_id = str(getattr(s, "source_config_id", "") or "").strip()
         key = (
-            str(getattr(s, "source_config_id", "") or "").strip(),
+            source_config_id,
             str(getattr(s, "chunk_id", "") or "").strip(),
         )
+        source_id = source_refs.get(source_config_id, {}).get("id", "")
+        content = rewrite_api_image_links(s.content, source_id, s.source_id)
         related_events = event_refs.get(key, [])
         if related_events:
             event = related_events[0]
@@ -112,13 +123,12 @@ def _format_sections(sections: list, offset: int = 0, events: list | None = None
             lines = [f"[{i}] 事项：{title or '未命名事项'}"]
             if summary:
                 lines.append(f"摘要：{summary}")
-            content = getattr(s, "content", "")
             if content:
                 lines.append(f"原文证据：\n{content}")
             blocks.append("\n".join(lines))
             continue
         heading = getattr(s, "heading", None) or "片段"
-        blocks.append(f"[{i}] {heading}\n{getattr(s, 'content', '')}")
+        blocks.append(f"[{i}] {heading}\n{content}")
     return "\n\n".join(blocks)
 
 
@@ -323,7 +333,12 @@ class SearchContextTool(Tool):
         citations = build_citations(sections, source_refs, list(graph.events) if graph is not None else None)
         for c in citations:
             c["n"] = c["n"] + offset
-        content = _format_sections(sections, offset, list(graph.events) if graph is not None else None)
+        content = _format_sections(
+            sections,
+            offset,
+            list(graph.events) if graph is not None else None,
+            source_refs=source_refs,
+        )
         if strategy == "multi_jev" and outcome.stats.get("fallback_used"):
             content = "（JEV 精排未完成，本次返回粗排结果）\n" + content
         return ToolResult(
