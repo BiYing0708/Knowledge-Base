@@ -148,7 +148,7 @@ async def get_chunk(
 
     payload = chunk.model_dump()
     if isinstance(payload.get("content"), str):
-        payload["content"] = rewrite_api_image_links(payload["content"], source.id)
+        payload["content"] = rewrite_api_image_links(payload["content"], source.id, chunk.publication_id)
     return {**payload, "source_id": source.id, "source_name": source.name}
 
 
@@ -157,8 +157,10 @@ async def get_source_asset_image(
     source_id: str,
     assets_dir: str,
     image_path: str,
+    publication: str | None = None,
     _user: User = Depends(get_current_user_or_connector),
     session: AsyncSession = Depends(get_session),
+    engine_manager: EngineManager = Depends(get_engine_manager),
 ):
     """读取文档解析缓存目录（*.assets/images/*）中的图片资源。"""
     import mimetypes
@@ -167,12 +169,13 @@ async def get_source_asset_image(
 
     from sag_api.core.config import settings
     from sag_api.core.errors import NotFoundError
-    from sag_api.parsing.mineru_artifacts import resolve_source_asset_image
+    from sag_api.services.document_service import published_asset_image
 
     source = await get_source(session, source_id)
-    if await session.scalar(select(Source.is_deleting).where(Source.id == source.id)) is not False:
-        raise NotFoundError("图片资源不存在")
-    path = resolve_source_asset_image(settings.upload_dir, source.id, assets_dir, image_path)
+    path = await published_asset_image(
+        session, source, publication, assets_dir, image_path,
+        upload_dir=settings.upload_dir, engine_manager=engine_manager,
+    )
     if path is None:
         raise NotFoundError("图片资源不存在")
     media_type = mimetypes.guess_type(path)[0] or "application/octet-stream"
@@ -181,7 +184,7 @@ async def get_source_asset_image(
         media_type=media_type,
         headers={
             "X-Content-Type-Options": "nosniff",
-            "Cache-Control": "private, max-age=3600",
+            "Cache-Control": "private, no-cache",
         },
     )
 

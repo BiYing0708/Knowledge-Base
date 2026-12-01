@@ -3,30 +3,48 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from urllib.parse import quote
 
+import pytest
+
 from sag_api.parsing.mineru_artifacts import (
+    references_asset_directory,
     resolve_source_asset_image,
     rewrite_api_image_links,
+    rewrite_image_links,
 )
-from sag_api.tools.builtin import _format_sections
+from sag_api.sag import RetrievedSection, SearchOutcome
+from sag_api.tools import builtin
+from sag_api.tools.base import ToolContext
 
 
-def test_rewrite_api_image_links_handles_chinese_parens_spaces_and_html():
-    assets = "fbc3_导弹总体设计导论（刘新建）第一章.pdf.parsed.mineru-v1-standard-auto.assets"
+@pytest.mark.parametrize("filename", ["报告 (1).pdf", "报告（1）.pdf", "报告.pdf"])
+def test_rewrite_api_image_links_handles_chinese_parens_spaces_and_html(filename):
+    assets = f"fbc3_{filename}.parsed.mineru-v1-standard-auto.assets"
+    cached_target = f"{assets.replace(' ', '%20')}/images/page_2_image_8.jpg"
     markdown = (
-        f"![图1-1]({assets}/images/page_2_image_8.jpg)\n\n"
+        f'![图1-1]({cached_target} "caption")\n\n'
+        f"![图2](<{assets}/images/nested(a(b)).jpg>)\n"
         '<table><tr><td><img src="my%20doc.pdf.parsed.mineru-v1.assets/images/sub/fig_1.png"></td></tr></table>\n\n'
         "![ext](https://example.com/a.png)\n"
         "![already](/api/v1/sources/s1/assets/a.assets/images/b.jpg)\n"
         "![bad](../secret.assets/images/a.jpg)\n"
         "![non_asset](plain_dir/images/a.jpg)\n"
+        "plain text: ignored.assets/images/a.jpg\n"
     )
 
+    assert rewrite_image_links("![](images/page_2_image_8.jpg)", assets, {"images/page_2_image_8.jpg": b""}) == (
+        f"![]({cached_target})"
+    )
+    assert references_asset_directory(markdown, assets)
+    assert references_asset_directory(markdown, "my doc.pdf.parsed.mineru-v1.assets")
+    assert not references_asset_directory(markdown, "ignored.assets")
     rewritten = rewrite_api_image_links(markdown, "src-123")
 
-    expected_assets = quote(assets, safe="")
-    assert f"![图1-1](/api/v1/sources/src-123/assets/{expected_assets}/images/page_2_image_8.jpg)" in rewritten
+    images_url = f"/api/v1/sources/src-123/assets/{quote(assets, safe='')}/images"
+    assert f'![图1-1]({images_url}/page_2_image_8.jpg "caption")' in rewritten
+    assert f"![图2](<{images_url}/nested%28a%28b%29%29.jpg>)" in rewritten
     assert (
         '<img src="/api/v1/sources/src-123/assets/my%20doc.pdf.parsed.mineru-v1.assets/images/sub/fig_1.png">'
         in rewritten
@@ -62,15 +80,20 @@ def test_resolve_source_asset_image_enforces_confinement_and_extensions(tmp_path
     assert resolve_source_asset_image(str(upload_dir), "src-1", assets_dir, "missing.jpg") is None
 
 
-def test_format_sections_rewrites_asset_image_links_for_agent_context():
-    section = SimpleNamespace(
+async def test_search_context_rewrites_asset_image_links_for_agent(monkeypatch, publication_source):
+    source = await publication_source("知识库", "cfg-1", "published-input")
+    section = RetrievedSection(
         source_config_id="cfg-1",
+        source_id="published-input",
         chunk_id="chk-1",
         heading="1.2.1 坐标系",
         content="如图：\n\n![](doc.pdf.parsed.mineru-v1.assets/images/page_2_image_8.jpg)\n",
     )
-    source_refs = {"cfg-1": SimpleNamespace(id="src-42", name="导弹总体设计")}
-
-    formatted = _format_sections([section], source_refs=source_refs)
-
-    assert "/api/v1/sources/src-42/assets/doc.pdf.parsed.mineru-v1.assets/images/page_2_image_8.jpg" in formatted
+    outcome = SearchOutcome(query="图", sections=[section])
+    monkeypatch.setattr(builtin, "retrieve_relevant_sections", AsyncMock(return_value=outcome))
+    result = await builtin.SearchContextTool().invoke(
+        {"query": "图"},
+        ToolContext(engine_manager=SimpleNamespace(), sources=[source], persona={"search_strategy": "multi_jev"}),
+    )
+    expected = f"/api/v1/sources/{source.id}/assets/doc.pdf.parsed.mineru-v1.assets/images/page_2_image_8.jpg"
+    assert f"![]({expected}?publication=published-input)" in result.content

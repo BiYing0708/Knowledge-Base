@@ -245,7 +245,7 @@ async def _prepare_global_search(
         source = refs.get(section.source_config_id or "")
         rewritten = (
             section.model_copy(
-                update={"content": rewrite_api_image_links(section.content, source.id)}
+                update={"content": rewrite_api_image_links(section.content, source.id, section.source_id)}
             )
             if source and section.content
             else section
@@ -346,7 +346,7 @@ async def search(
     from sag_api.parsing.mineru_artifacts import rewrite_api_image_links
 
     rewritten_sections = [
-        s.model_copy(update={"content": rewrite_api_image_links(s.content, source.id)})
+        s.model_copy(update={"content": rewrite_api_image_links(s.content, source.id, s.source_id)})
         if s.content
         else s
         for s in outcome.sections

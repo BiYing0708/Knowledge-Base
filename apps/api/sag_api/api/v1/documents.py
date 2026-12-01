@@ -313,7 +313,8 @@ async def get_parsed(
         raise NotFoundError("解析内容不存在，请重新处理文档")
     from sag_api.parsing.mineru_artifacts import rewrite_api_image_links
 
-    return Response(content=rewrite_api_image_links(markdown, source.id), media_type="text/markdown")
+    content = rewrite_api_image_links(markdown, source.id, document.sag_source_id)
+    return Response(content=content, media_type="text/markdown")
 
 
 @router.post("/{document_id}/reprocess", response_model=JobOut)

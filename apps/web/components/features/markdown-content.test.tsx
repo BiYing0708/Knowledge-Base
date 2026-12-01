@@ -1,8 +1,13 @@
+// @vitest-environment jsdom
+
 import * as React from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { NextIntlClientProvider } from "next-intl";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import { API_BASE } from "@/lib/api";
+import { clearToken, setToken } from "@/lib/auth";
 import messages from "@/messages/zh-CN.json";
 import { ChunkedMarkdown, MarkdownContent } from "./markdown-content";
 
@@ -162,5 +167,94 @@ $7 \\% = 0.34$`);
     expect(html).toContain(
       'data-auth-asset-loading="/api/v1/sources/src-1/assets/doc%EF%BC%88%E4%B8%80%EF%BC%89.assets/images/page_2_image_8.jpg"',
     );
+  });
+
+  it("shares image downloads until the last reader leaves and discards a late response", async () => {
+    const image = "/api/v1/sources/s1/assets/doc.assets/images/page.png";
+    const createObjectURL = vi.fn(() => "blob:shared");
+    const revokeObjectURL = vi.fn();
+    let finishDownload!: (response: Response) => void;
+    const fetchImage = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response("first image"))
+      .mockImplementationOnce(() => new Promise((resolve) => { finishDownload = resolve; }));
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("fetch", fetchImage);
+    vi.stubGlobal("URL", class extends URL {
+      static createObjectURL = createObjectURL;
+      static revokeObjectURL = revokeObjectURL;
+    });
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const renderImages = (...sources: string[]) => React.act(() => root.render(
+      <NextIntlClientProvider locale="zh-CN" timeZone="Asia/Shanghai" messages={messages}>
+        <MarkdownContent content={sources.map((src) => `![](${src})`).join("\n\n")} />
+      </NextIntlClientProvider>,
+    ));
+
+    try {
+      const first = `${image}?publication=first`;
+      await renderImages(first, first);
+      expect(fetchImage).toHaveBeenCalledTimes(1);
+      expect(container.querySelectorAll('img[src="blob:shared"]')).toHaveLength(2);
+      await renderImages(first);
+      expect(container.querySelectorAll('img[src="blob:shared"]')).toHaveLength(1);
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+
+      await renderImages(`${image}?publication=second`);
+      expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:shared");
+      expect(fetchImage).toHaveBeenCalledTimes(2);
+      await renderImages();
+      expect(fetchImage.mock.calls[1][1]?.signal?.aborted).toBe(true);
+      await React.act(() => finishDownload(new Response("late image")));
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+    } finally {
+      await React.act(() => root.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("opens an authenticated image link from a Markdown table on demand", async () => {
+    const path = "/api/v1/sources/s1/assets/notes.assets/images/figure.png?publication=p1";
+    const fetchImage = vi.fn<typeof fetch>().mockResolvedValue(new Response("test image"));
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("fetch", fetchImage);
+    vi.stubGlobal("URL", class extends URL {
+      static createObjectURL = () => "blob:figure";
+      static revokeObjectURL = revokeObjectURL;
+    });
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+    setToken("test-session");
+    try {
+      const markdown = [
+        "| Image | Reference |", "| --- | --- |",
+        `| [Open original](${path}) | [Docs](https://example.test/docs) |`,
+      ].join("\n");
+      await React.act(() => root.render(
+        <NextIntlClientProvider locale="zh-CN" timeZone="Asia/Shanghai" messages={messages}>
+          <MarkdownContent content={markdown} />
+        </NextIntlClientProvider>,
+      ));
+      expect(container.querySelector("td:last-child a")?.getAttribute("href")).toBe("https://example.test/docs");
+      expect(fetchImage).not.toHaveBeenCalled();
+      const trigger = container.querySelector<HTMLButtonElement>("table button");
+      expect(trigger?.textContent).toBe("Open original");
+      await React.act(() => trigger!.click());
+      expect(fetchImage).toHaveBeenCalledExactlyOnceWith(`${API_BASE}${path}`, expect.objectContaining({
+        headers: { Authorization: "Bearer test-session" },
+      }));
+      expect(document.querySelector('[role="dialog"] img')?.getAttribute("src")).toBe("blob:figure");
+      await React.act(() => {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+      expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:figure");
+    } finally {
+      await React.act(() => root.unmount());
+      container.remove();
+      clearToken();
+      vi.unstubAllGlobals();
+    }
   });
 });

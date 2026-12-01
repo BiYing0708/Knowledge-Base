@@ -95,11 +95,11 @@ def knowledge_search_strategy(persona: dict[str, Any], configuration: Any = sett
 
 
 def _format_sections(
-    sections: list,
+    sections: list[RetrievedSection],
     offset: int = 0,
     events: list | None = None,
     *,
-    source_refs: dict[str, Any] | None = None,
+    source_refs: dict[str, dict[str, str]],
 ) -> str:
     if not sections:
         return "（无相关资料）"
@@ -113,10 +113,8 @@ def _format_sections(
             source_config_id,
             str(getattr(s, "chunk_id", "") or "").strip(),
         )
-        source = (source_refs or {}).get(source_config_id)
-        source_id = str(getattr(source, "id", "") or "").strip()
-        raw_content = getattr(s, "content", "") or ""
-        content = rewrite_api_image_links(raw_content, source_id) if source_id and raw_content else raw_content
+        source_id = source_refs.get(source_config_id, {}).get("id", "")
+        content = rewrite_api_image_links(s.content, source_id, s.source_id)
         related_events = event_refs.get(key, [])
         if related_events:
             event = related_events[0]

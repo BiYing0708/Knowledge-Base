@@ -7,6 +7,7 @@ import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { API_BASE } from "@/lib/api";
 import { getToken } from "@/lib/auth";
 import { splitMarkdownBlocks } from "@/lib/markdown-blocks";
@@ -309,8 +310,16 @@ function rehypeMathLiteralPercent() {
 
 const AUTH_ASSET_IMAGE_RE = /^\/api\/v1\/sources\/[^/]+\/assets\/[^/]+\/images\/.+/;
 const RELATIVE_ASSET_IMAGE_RE = /^(?:\.\/)?([^/\\]+\.assets)\/images\/(.+)$/;
-const authAssetBlobCache = new Map<string, string>();
-const MarkdownSourceIdsContext = React.createContext<readonly string[]>([]);
+const authAssetBlobCache = new Map<string, {
+  readers: number;
+  controller: AbortController;
+  url: Promise<string | null>;
+}>();
+const MarkdownLinkContext = React.createContext<{
+  sourceIds: readonly string[];
+  citationByNumber: ReadonlyMap<string, Citation>;
+  onCitationClick?: (citation: Citation) => void;
+}>({ sourceIds: [], citationByNumber: new Map() });
 
 function safeDecode(value: string): string {
   try {
@@ -343,9 +352,44 @@ function resolveAuthAssetUrl(src: string): string {
   return `${apiRoot}${src}`;
 }
 
+async function downloadAssetImage(candidate: string, signal: AbortSignal): Promise<string | null> {
+  try {
+    const token = getToken();
+    const response = await fetch(resolveAuthAssetUrl(candidate), {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      signal,
+    });
+    if (!response.ok) return null;
+    const blob = await response.blob();
+    return signal.aborted ? null : URL.createObjectURL(blob);
+  } catch {
+    return null;
+  }
+}
+
+function retainAssetImage(candidate: string) {
+  let entry = authAssetBlobCache.get(candidate);
+  if (!entry) {
+    const controller = new AbortController();
+    entry = { readers: 0, controller, url: downloadAssetImage(candidate, controller.signal) };
+    authAssetBlobCache.set(candidate, entry);
+  }
+  const shared = entry;
+  shared.readers++;
+  return {
+    url: shared.url,
+    release() {
+      if (--shared.readers > 0) return;
+      authAssetBlobCache.delete(candidate);
+      shared.controller.abort();
+      void shared.url.then((url) => { if (url) URL.revokeObjectURL(url); });
+    },
+  };
+}
+
 function MdImage(props: React.ImgHTMLAttributes<HTMLImageElement>) {
   const t = useTranslations("Markdown");
-  const sourceIds = React.useContext(MarkdownSourceIdsContext);
+  const { sourceIds } = React.useContext(MarkdownLinkContext);
   const [broken, setBroken] = React.useState(false);
   const src = typeof props.src === "string" ? props.src : "";
   const authCandidates = React.useMemo(
@@ -354,44 +398,32 @@ function MdImage(props: React.ImgHTMLAttributes<HTMLImageElement>) {
   );
   const isAuthAsset = authCandidates.length > 0;
   const external = /^(https?:|data:|blob:)/.test(src);
-  const cachedHit = isAuthAsset
-    ? authCandidates.map((candidate) => authAssetBlobCache.get(candidate)).find(Boolean) ?? null
-    : null;
-  const [blobSrc, setBlobSrc] = React.useState<string | null>(cachedHit);
+  const [loaded, setLoaded] = React.useState<{ candidate: string; url: string } | null>(null);
+  const blobSrc = loaded && authCandidates.includes(loaded.candidate) ? loaded.url : null;
 
   React.useEffect(() => {
     setBroken(false);
-    if (!isAuthAsset) {
-      setBlobSrc(null);
-      return;
-    }
-    const hit = authCandidates.map((candidate) => authAssetBlobCache.get(candidate)).find(Boolean);
-    if (hit) {
-      setBlobSrc(hit);
-      return;
-    }
+    setLoaded(null);
+    if (!isAuthAsset) return;
     let alive = true;
-    const token = getToken();
-    const headers: Record<string, string> = {};
-    if (token) headers.Authorization = `Bearer ${token}`;
-    (async () => {
+    let current: ReturnType<typeof retainAssetImage> | undefined;
+    void (async () => {
       for (const candidate of authCandidates) {
-        try {
-          const response = await fetch(resolveAuthAssetUrl(candidate), { headers });
-          if (!response.ok) continue;
-          const blob = await response.blob();
-          const objectUrl = URL.createObjectURL(blob);
-          authAssetBlobCache.set(candidate, objectUrl);
-          if (alive) setBlobSrc(objectUrl);
+        current = retainAssetImage(candidate);
+        const url = await current.url;
+        if (!alive) return;
+        if (url) {
+          setLoaded({ candidate, url });
           return;
-        } catch {
-          // Try next candidate source_id if available.
         }
+        current.release();
+        current = undefined;
       }
-      if (alive) setBroken(true);
+      setBroken(true);
     })();
     return () => {
       alive = false;
+      current?.release();
     };
   }, [authCandidates, isAuthAsset]);
 
@@ -417,9 +449,54 @@ function MdImage(props: React.ImgHTMLAttributes<HTMLImageElement>) {
       src={isAuthAsset ? (blobSrc ?? undefined) : src}
       alt={props.alt ?? t("image")}
       onError={() => setBroken(true)}
-      className="my-2 max-h-80 max-w-full rounded-md border"
+      className={cn("my-2 max-h-80 max-w-full rounded-md border", props.className)}
     />
   );
+}
+
+function MdLink({ href, children, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) {
+  const t = useTranslations("Markdown");
+  const { sourceIds, citationByNumber, onCitationClick } = React.useContext(MarkdownLinkContext);
+  const citationMatch = href?.match(/^#citation-(\d+)$/);
+  if (citationMatch) {
+    const n = citationMatch[1];
+    const citation = citationByNumber.get(n);
+    return (
+      <button
+        type="button"
+        disabled={!citation}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (citation) onCitationClick?.(citation);
+        }}
+        className={cn(
+          "relative -top-px mx-0.5 inline-flex size-[18px] items-center justify-center rounded-full bg-muted font-mono text-[10px] font-semibold leading-none text-muted-foreground no-underline outline-none transition-colors align-baseline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
+          citation ? "cursor-pointer hover:bg-muted-foreground/20 hover:text-foreground" : "cursor-default opacity-60",
+        )}
+        aria-label={citation ? t("openSource", { number: n }) : t("source", { number: n })}
+        title={citation?.heading || t("source", { number: n })}
+      >
+        {children}
+      </button>
+    );
+  }
+  if (href && buildAuthAssetCandidates(href, sourceIds).length > 0) {
+    return (
+      <Dialog>
+        <DialogTrigger asChild>
+          <button type="button" title={props.title} className="cursor-pointer text-start underline underline-offset-2">
+            {children}
+          </button>
+        </DialogTrigger>
+        <DialogContent aria-describedby={undefined} className="w-[95vw] max-w-5xl">
+          <DialogTitle>{props.title || t("image")}</DialogTitle>
+          <MdImage src={href} alt={props.title || t("image")} className="mx-auto max-h-[75vh] object-contain" />
+        </DialogContent>
+      </Dialog>
+    );
+  }
+  return <a href={href} target="_blank" rel="noopener noreferrer" {...props}>{children}</a>;
 }
 
 export const MarkdownContent = React.memo(function MarkdownContent({
@@ -433,7 +510,6 @@ export const MarkdownContent = React.memo(function MarkdownContent({
   onCitationClick?: (citation: Citation) => void;
   streaming?: boolean;
 }) {
-  const t = useTranslations("Markdown");
   const citationByNumber = React.useMemo(() => {
     return new Map(
       (citations ?? [])
@@ -464,8 +540,12 @@ export const MarkdownContent = React.memo(function MarkdownContent({
     return ids;
   }, [citations]);
 
+  const linkContext = React.useMemo(
+    () => ({ sourceIds: citationSourceIds, citationByNumber, onCitationClick }),
+    [citationSourceIds, citationByNumber, onCitationClick],
+  );
   return (
-    <MarkdownSourceIdsContext.Provider value={citationSourceIds}>
+    <MarkdownLinkContext.Provider value={linkContext}>
       <div
         className={cn("answer-prose text-foreground", streaming && "answer-prose--streaming")}
         aria-busy={streaming || undefined}
@@ -485,47 +565,12 @@ export const MarkdownContent = React.memo(function MarkdownContent({
             },
           ],
         ]}
-        components={{
-          img: MdImage,
-          a: ({ href, children, ...props }) => {
-            const citationMatch = href?.match(/^#citation-(\d+)$/);
-            if (citationMatch) {
-              const n = citationMatch[1];
-              const citation = citationByNumber.get(n);
-              return (
-                <button
-                  type="button"
-                  disabled={!citation}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    if (citation) onCitationClick?.(citation);
-                  }}
-                  className={cn(
-                    "relative -top-px mx-0.5 inline-flex size-[18px] items-center justify-center rounded-full bg-muted font-mono text-[10px] font-semibold leading-none text-muted-foreground no-underline outline-none transition-colors align-baseline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
-                    citation
-                      ? "cursor-pointer hover:bg-muted-foreground/20 hover:text-foreground"
-                      : "cursor-default opacity-60",
-                  )}
-                  aria-label={citation ? t("openSource", { number: n }) : t("source", { number: n })}
-                  title={citation?.heading || t("source", { number: n })}
-                >
-                  {children}
-                </button>
-              );
-            }
-            return (
-              <a href={href} target="_blank" rel="noopener noreferrer" {...props}>
-                {children}
-              </a>
-            );
-          },
-        }}
+        components={{ img: MdImage, a: MdLink }}
       >
         {normalizeExplicitMathDelimiters(content)}
       </ReactMarkdown>
       </div>
-    </MarkdownSourceIdsContext.Provider>
+    </MarkdownLinkContext.Provider>
   );
 });
 
