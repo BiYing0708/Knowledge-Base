@@ -84,6 +84,7 @@ def test_explicit_anydoc_wins_over_mineru_configuration(overrides, expected):
 def test_effective_document_parser_keeps_legacy_semantics(parser, mineru_api_key, expected):
     configured = _settings(
         document_parser=parser,
+        mineru_provider="302",
         mineru_base_url="https://api.302ai.cn",
         mineru_api_key=mineru_api_key,
     )

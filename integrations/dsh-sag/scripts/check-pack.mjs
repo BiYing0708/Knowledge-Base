@@ -3,7 +3,9 @@ import { pathToFileURL } from 'node:url'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, dirname, join, resolve } from 'node:path'
+import { connect } from 'node:net'
+import { createInterface } from 'node:readline'
 
 execFileSync('pnpm', ['run', 'build'], { stdio: 'inherit' })
 execFileSync(process.execPath, ['--check', 'packages/dsh-sag/lib/dsh-sag-cli.js'], { stdio: 'inherit' })
@@ -11,7 +13,9 @@ const destination = await mkdtemp(join(tmpdir(), 'dsh-sag-pack-'))
 execFileSync('pnpm', ['--filter', '@zleap-ai/dsh-sag', 'pack', '--pack-destination', destination], { stdio: 'inherit' })
 const archive = (await readdir(destination)).find(file => file.endsWith('.tgz'))
 if (!archive) throw new Error('package archive was not created')
-const listing = execFileSync('tar', ['-tzf', join(destination, archive)], { encoding: 'utf8' })
+// GNU tar interprets a Windows drive letter in its archive argument as a remote host.
+const tarOptions = { cwd: destination, encoding: 'utf8' }
+const listing = execFileSync('tar', ['-tzf', archive], tarOptions)
 const entries = listing.split(/\r?\n/u).filter(Boolean)
 const required = [
   'package/package.json', 'package/lib/index.js', 'package/lib/index.d.ts', 'package/lib/cli.js',
@@ -30,27 +34,25 @@ for (const entry of entries) {
   if (forbidden.some(pattern => pattern.test(entry))) throw new Error(`forbidden package entry: ${entry}`)
 }
 
+function readPackedFile(filename, options = {}) {
+  return execFileSync('tar', ['-xOf', archive, `package/${filename}`], { ...tarOptions, ...options })
+}
+
 const archivePath = join(destination, archive)
-const manifest = JSON.parse(execFileSync('tar', ['-xOf', archivePath, 'package/package.json'], { encoding: 'utf8' }))
+const manifest = JSON.parse(readPackedFile('package.json'))
 if (manifest.bin?.['dsh-sag'] !== './lib/dsh-sag-cli.js') {
   throw new Error('package bin dsh-sag must point to the standalone CLI bundle')
 }
 const duplicatedPeers = Object.keys(manifest.dependencies ?? {}).filter(name => name in (manifest.peerDependencies ?? {}))
 if (duplicatedPeers.length > 0) throw new Error(`package dependencies duplicate host peers: ${duplicatedPeers.join(', ')}`)
-const packedCli = execFileSync('tar', ['-xOf', archivePath, 'package/lib/dsh-sag-cli.js'], {
-  encoding: 'utf8',
-  maxBuffer: 8 * 1024 * 1024,
-})
+const packedCli = readPackedFile('lib/dsh-sag-cli.js', { maxBuffer: 8 * 1024 * 1024 })
 if (/(?:from\s+|import\()["']@deepseek-ai\//u.test(packedCli)) {
   throw new Error('standalone CLI bundle still imports a host service package')
 }
 if (!packedCli.includes('/*! Bundled license information:')) {
   throw new Error('standalone CLI bundle does not preserve esbuild legal comments')
 }
-const packedNotices = execFileSync('tar', ['-xOf', archivePath, 'package/THIRD_PARTY_NOTICES'], {
-  encoding: 'utf8',
-  maxBuffer: 8 * 1024 * 1024,
-})
+const packedNotices = readPackedFile('THIRD_PARTY_NOTICES', { maxBuffer: 8 * 1024 * 1024 })
 for (const packageName of ['@deepseek-ai/cordis', '@deepseek-ai/schemastery', '@modelcontextprotocol/sdk', 'ajv']) {
   if (!new RegExp(`^## ${packageName.replaceAll('/', '\\/')}@[^\\n]+$`, 'mu').test(packedNotices)) {
     throw new Error(`THIRD_PARTY_NOTICES does not cover ${packageName}`)
@@ -71,7 +73,7 @@ if (packedNotices !== await readFile('packages/dsh-sag/THIRD_PARTY_NOTICES', 'ut
 const readmePaths = ['README.md', 'README.zh.md']
 const forbiddenReadme = /实施计划|迭代计划|路线图|第一阶段|第二阶段|origin\/main|implementation plan|iteration history|roadmap|test matrix|DSH_SAG_ENV_FILE/iu
 for (const filename of readmePaths) {
-  const contents = execFileSync('tar', ['-xOf', archivePath, `package/${filename}`], { encoding: 'utf8' })
+  const contents = readPackedFile(filename)
   if (!contents.includes('dsh plugin --profile web exec dsh-sag setup')
     || !contents.includes('dsh plugin --profile web exec dsh-sag doctor')) {
     throw new Error(`${filename} is missing the quick setup or doctor command`)
@@ -85,7 +87,7 @@ for (const filename of readmePaths) {
 
 for (const filename of ['README.md', 'README.zh.md', 'docs/embedded.md']) {
   const source = await readFile(join('packages/dsh-sag', filename), 'utf8')
-  const packed = execFileSync('tar', ['-xOf', archivePath, `package/${filename}`], { encoding: 'utf8' })
+  const packed = readPackedFile(filename)
   if (packed !== source) throw new Error(`packed ${filename} differs from the source file`)
 }
 
@@ -112,8 +114,18 @@ const profileEnvironment = {
   XDG_DATA_HOME: join(isolatedHome, '.local', 'share'),
   SAG_DSH_CONNECTION_FILE: connectionFile,
 }
-const dsh = process.env.DSH_BIN ?? 'dsh'
-const dshVersion = spawnSync(dsh, ['--version'], { encoding: 'utf8', env: profileEnvironment })
+const profileDir = join(isolatedDshHome, 'profiles', 'web')
+const windows = process.platform === 'win32'
+const { resolveCliHostInstallation } = await import('../packages/dsh-sag/lib/cli/host-profile.js')
+const host = resolveCliHostInstallation(profileDir, {
+  ...profileEnvironment,
+  DSH_BIN: process.env.DSH_BIN ?? (windows ? 'dsh.cmd' : 'dsh'),
+  PATH: [process.env.PATH, dirname(process.execPath)].filter(Boolean).join(delimiter),
+})
+const hostRequire = createRequire(host.anchor)
+const { bin } = hostRequire(host.anchor)
+const dsh = resolve(dirname(host.anchor), typeof bin === 'string' ? bin : bin.dsh)
+const dshVersion = spawnSync(process.execPath, [dsh, '--version'], { encoding: 'utf8', env: profileEnvironment })
 if (dshVersion.error !== undefined) throw dshVersion.error
 const actualDshVersion = `${dshVersion.stdout ?? ''}${dshVersion.stderr ?? ''}`.trim()
 if (dshVersion.status !== 0 || actualDshVersion === '') {
@@ -126,18 +138,17 @@ const supportedDshVersion = manifest.peerDependencies['@deepseek-ai/dsh-settings
 if (actualDshVersion !== supportedDshVersion) {
   throw new Error(`check:pack requires dsh ${supportedDshVersion}, got ${actualDshVersion}`)
 }
-execFileSync(dsh, ['plugin', '--profile', 'web', 'add', archivePath], {
+execFileSync(process.execPath, [dsh, 'plugin', '--profile', 'web', 'add', archivePath], {
   cwd: installation,
   env: profileEnvironment,
   stdio: 'inherit',
 })
 
 function profileExec(args) {
-  return spawnSync(dsh, ['plugin', '--profile', 'web', 'exec', 'dsh-sag', ...args], {
+  return spawnSync(process.execPath, [dsh, 'plugin', '--profile', 'web', 'exec', 'dsh-sag', ...args], {
     cwd: installation,
     encoding: 'utf8',
     env: profileEnvironment,
-    shell: process.platform === 'win32',
   })
 }
 
@@ -166,14 +177,13 @@ const doctorOutput = assertModuleResolution('doctor', doctor)
 if (!doctorOutput.includes('SAG 未就绪') && !doctorOutput.includes('SAG 检查失败')) {
   throw new Error(`installed dsh-sag doctor did not reach connection handling:\n${doctorOutput}`)
 }
-const setupRuntime = spawnSync(dsh, [
-  'plugin', '--profile', 'web', 'exec', 'node',
+const setupRuntime = spawnSync(process.execPath, [
+  dsh, 'plugin', '--profile', 'web', 'exec', 'node',
   'node_modules/@zleap-ai/dsh-sag/scripts/setup-runtime.mjs', '--help',
 ], {
   cwd: installation,
   encoding: 'utf8',
   env: profileEnvironment,
-  shell: process.platform === 'win32',
 })
 if (setupRuntime.stderr.includes('MODULE_NOT_FOUND')) throw new Error('profile-relative setup-runtime path is not resolvable')
 if (setupRuntime.status === 0 || !setupRuntime.stderr.includes('--python is required')) {
@@ -182,7 +192,6 @@ if (setupRuntime.status === 0 || !setupRuntime.stderr.includes('--python is requ
 
 // Persist a connection before invoking the installed standalone CLI. An unreachable
 // setup probe alone never reads a saved profile and misses bundle-version regressions.
-const profileDir = join(isolatedDshHome, 'profiles', 'web')
 const { createCliRuntime } = await import('../packages/dsh-sag/lib/cli/runtime.js')
 const runtime = await createCliRuntime({ dshHome: isolatedDshHome, profileDir })
 try { await runtime.store.save(JSON.parse(await readFile(connectionFile, 'utf8'))) } finally { await runtime.dispose() }
@@ -210,83 +219,74 @@ try {
 
 const webArgs = ['--profile', 'web', '--no-open', '--port', '0']
 
-function boundedOutput(current, next) {
-  const combined = current + next
-  return combined.length <= 2 * 1024 * 1024 ? combined : combined.slice(-2 * 1024 * 1024)
+function withTimeout(promise, milliseconds, message) {
+  let timer
+  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), milliseconds) })
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
 }
 
-async function startWebAndStopAtReady() {
-  await new Promise((resolve, reject) => {
-    const child = spawn(dsh, webArgs, { cwd: installation, env: profileEnvironment, stdio: ['ignore', 'pipe', 'pipe'] })
-    let output = ''
-    let ready = false
-    let stopRequested = false
-    const timeout = setTimeout(() => {
-      child.kill('SIGKILL')
-      reject(new Error(`installed web profile did not become ready:\n${output}`))
-    }, 30_000)
-    const record = (chunk) => {
-      output = boundedOutput(output, chunk.toString())
-      if (!ready && /^dsh web: http:\/\/127\.0\.0\.1:\d+/mu.test(output)) {
-        ready = true
-        stopRequested = true
-        child.kill('SIGTERM')
-      }
-    }
-    child.stdout.on('data', record)
-    child.stderr.on('data', record)
-    child.once('error', (error) => {
-      clearTimeout(timeout)
-      reject(error)
-    })
-    child.once('close', (code, signal) => {
-      clearTimeout(timeout)
-      if (!ready) reject(new Error(`installed web profile exited before readiness (${String(code)}, ${String(signal)}):\n${output}`))
-      else if (!stopRequested || code !== 0) reject(new Error(`installed web profile did not stop gracefully (${String(code)}, ${String(signal)}):\n${output}`))
-      else resolve()
-    })
+function webPortIsOpen(port) {
+  return new Promise((resolve, reject) => {
+    const socket = connect({ host: '127.0.0.1', port })
+    socket.setTimeout(3000, () => socket.destroy(new Error('timed out probing the Web port')))
+    socket.once('connect', () => { socket.destroy(); resolve(true) })
+    socket.once('error', error => error.code === 'ECONNREFUSED' ? resolve(false) : reject(error))
   })
 }
 
-async function rejectInvalidMode() {
-  await writeFile(join(isolatedDshHome, 'profiles', 'web', 'cordis.patch.yml'), `- id: dsh-sag\n  config:\n    mode: invalid\n`)
-  const startedAt = Date.now()
-  await new Promise((resolve, reject) => {
-    const child = spawn(dsh, webArgs, { cwd: installation, env: profileEnvironment, stdio: ['ignore', 'pipe', 'pipe'] })
-    let output = ''
-    let ready = false
-    let invalidEntry = false
-    const timeout = setTimeout(() => {
-      child.kill('SIGKILL')
-      reject(new Error(`invalid dsh-sag mode did not produce an inactive-entry diagnostic:\n${output}`))
-    }, 30_000)
-    const record = chunk => {
-      output = boundedOutput(output, chunk.toString())
-      invalidEntry = /dsh-sag[^\n]*ValidationError|dsh-sag[^\n]*invalid config/iu.test(output)
-        && /mode[^\n]*invalid/iu.test(output)
-      // 0.2 keeps the application running when an optional bundle entry rejects
-      // configuration. The plugin must remain inactive and explain the error.
-      if (!ready && invalidEntry && /^dsh web: http:\/\/127\.0\.0\.1:\d+/mu.test(output)) {
-        ready = true
-        child.kill('SIGTERM')
-      }
-    }
-    child.stdout.on('data', record)
-    child.stderr.on('data', record)
-    child.once('error', error => { clearTimeout(timeout); reject(error) })
-    child.once('close', (code, signal) => {
-      clearTimeout(timeout)
-      if (!invalidEntry) reject(new Error(`invalid dsh-sag mode had no plugin diagnostic (${String(code)}, ${String(signal)}):\n${output}`))
-      else if (ready && code !== 0) reject(new Error(`web profile with an inactive plugin did not stop gracefully: ${String(code)}, ${String(signal)}`))
-      else if (!ready && code === 0) reject(new Error('invalid mode unexpectedly ended with no configuration failure'))
-      else resolve()
-    })
+async function checkWebProfile(expectInvalidMode) {
+  const label = expectInvalidMode ? 'Web profile with invalid mode' : 'installed Web profile'
+  const args = windows ? ['--import', new URL('./fixtures/dsh-web-shutdown.mjs', import.meta.url).href] : []
+  const child = spawn(process.execPath, [...args, dsh, ...webArgs], {
+    cwd: installation, env: profileEnvironment,
+    stdio: windows ? ['ignore', 'pipe', 'pipe', 'ipc'] : ['ignore', 'pipe', 'pipe'],
   })
-  process.stdout.write(`verified invalid-mode plugin rejection in ${Date.now() - startedAt}ms\n`)
+  const closed = new Promise(resolve => child.once('close', (code, signal) => resolve({ code, signal })))
+  const ready = Promise.withResolvers()
+  child.once('error', ready.reject)
+  let output = ''
+  let port
+  let invalidEntry = false
+  function record(line) {
+    output = (output + line.replace(/([?&]token=)[^&\s]+/giu, '$1[redacted]') + '\n').slice(-2 * 1024 * 1024)
+    const announced = /^dsh web: http:\/\/127\.0\.0\.1:(\d+)(?:[/?\s]|$)/u.exec(line)
+    if (announced) port = Number(announced[1])
+    invalidEntry ||= /dsh-sag[^\n]*(?:ValidationError|invalid config)/iu.test(output) && /mode[^\n]*invalid/iu.test(output)
+    if (port && (!expectInvalidMode || invalidEntry)) ready.resolve({ port })
+  }
+  for (const stream of [child.stdout, child.stderr]) {
+    createInterface({ input: stream, crlfDelay: Infinity }).on('line', record)
+  }
+
+  try {
+    const waitingFor = expectInvalidMode ? 'readiness and the inactive-plugin diagnostic' : 'readiness'
+    const first = await withTimeout(Promise.race([ready.promise, closed]), 30_000, 'timed out waiting for ' + waitingFor)
+    if ('code' in first) {
+      // Some hosts reject the invalid configuration before starting the Web server.
+      if (expectInvalidMode && invalidEntry && !port && first.code > 0 && first.signal === null) return
+      throw new Error('exited before ' + waitingFor + ' (code ' + first.code + ', signal ' + first.signal + ')')
+    }
+    if (!await webPortIsOpen(port)) throw new Error('announced a Web port that is not listening')
+    if (windows) {
+      await new Promise((resolve, reject) => child.send('shutdown', error => error ? reject(error) : resolve()))
+    } else if (!child.kill('SIGTERM')) throw new Error('exited before shutdown could be requested')
+    const { code, signal } = await withTimeout(closed, 10_000, 'timed out waiting for graceful shutdown')
+    if (code !== 0 || signal !== null) throw new Error('did not stop gracefully (code ' + code + ', signal ' + signal + ')')
+  } catch (error) {
+    throw new Error(label + ': ' + error.message + '\n' + output, { cause: error })
+  } finally {
+    if (child.pid && child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGKILL')
+      await withTimeout(closed, 5000, label + ' did not exit after forced cleanup')
+    }
+    if (port && await webPortIsOpen(port)) throw new Error(label + ' left port ' + port + ' listening')
+  }
 }
 
-await startWebAndStopAtReady()
-await rejectInvalidMode()
+await checkWebProfile(false)
+await writeFile(join(profileDir, 'cordis.patch.yml'), '- id: dsh-sag\n  config:\n    mode: invalid\n')
+await checkWebProfile(true)
+process.stdout.write('verified invalid-mode plugin rejection\n')
 
 async function collectCordisTargets(directory, targets) {
   for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -301,9 +301,6 @@ async function collectCordisTargets(directory, targets) {
 
 // 0.2 supplies host packages through its runtime resolver and no longer writes
 // physical host-module links into the profile. Inspect the official resolution too.
-const { resolveCliHostInstallation } = await import('../packages/dsh-sag/lib/cli/host-profile.js')
-const host = resolveCliHostInstallation(profileDir, { ...profileEnvironment, DSH_BIN: dsh })
-const hostRequire = createRequire(host.anchor)
 const { createRuntimeResolution, loadProfileDirectory } = await import(pathToFileURL(hostRequire.resolve('@deepseek-ai/dsh-app-boot')).href)
 const loadedProfile = loadProfileDirectory('dsh-sag-pack', profileDir, host.anchor)
 if (loadedProfile.skippedBundles.length !== 0) throw new Error(`installed host skipped a compatible bundle: ${JSON.stringify(loadedProfile.skippedBundles)}`)

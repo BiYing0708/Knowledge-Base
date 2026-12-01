@@ -68,7 +68,7 @@ describe('package manifest', () => {
     const packCheck = await readText('../../../scripts/check-pack.mjs')
 
     expect(packCheck).toContain("['--profile', 'web', '--no-open', '--port', '0']")
-    expect(packCheck).toContain("process.env.DSH_BIN ?? 'dsh'")
+    expect(packCheck).toContain('resolveCliHostInstallation(profileDir,')
     expect(packCheck).not.toContain('expectedDshVersion')
     expect(packCheck).toContain('mode: invalid')
     expect(packCheck).toContain("kill('SIGTERM')")
