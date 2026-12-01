@@ -107,7 +107,7 @@ describe('package manifest', () => {
     const embedded = await readText('../docs/embedded.md')
 
     for (const readme of [root, zh, en]) {
-      expect(readme).toContain('dsh plugin --profile web exec dsh-sag setup\n')
+      expect(readme.split(/\r?\n/u)).toContain('dsh plugin --profile web exec dsh-sag setup')
       expect(readme).toContain('dsh plugin --profile web exec dsh-sag setup ./sag-dsh.json')
       expect(readme).toContain('dsh plugin --profile web exec dsh-sag setup --url http://127.0.0.1:8000')
     }

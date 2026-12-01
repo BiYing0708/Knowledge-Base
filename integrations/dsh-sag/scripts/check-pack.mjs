@@ -11,7 +11,8 @@ const destination = await mkdtemp(join(tmpdir(), 'dsh-sag-pack-'))
 execFileSync('pnpm', ['--filter', '@zleap-ai/dsh-sag', 'pack', '--pack-destination', destination], { stdio: 'inherit' })
 const archive = (await readdir(destination)).find(file => file.endsWith('.tgz'))
 if (!archive) throw new Error('package archive was not created')
-const entries = execFileSync('tar', ['-tzf', join(destination, archive)], { encoding: 'utf8' }).trim().split('\n')
+const listing = execFileSync('tar', ['-tzf', join(destination, archive)], { encoding: 'utf8' })
+const entries = listing.split(/\r?\n/u).filter(Boolean)
 const required = [
   'package/package.json', 'package/lib/index.js', 'package/lib/index.d.ts', 'package/lib/cli.js',
   'package/lib/dsh-sag-cli.js', 'package/cordis.patch.yml',
