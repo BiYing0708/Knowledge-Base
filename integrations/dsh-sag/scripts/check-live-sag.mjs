@@ -26,10 +26,10 @@ const require = createRequire(actualProfile ? resolve(values['install-anchor']) 
 const load = name => import(pathToFileURL(require.resolve(name)).href)
 const [{ boot, readProfilePatches, loadProfileDirectory, createRuntimeResolution, PluginPackages },
   { default: ConfigEditor }, { LocalCredentialProvider }, { default: SettingsForms },
-  { default: SystemPrompt }, { default: ToolRuntime }, { ToolCallId }] = await Promise.all([
+  { default: SystemPrompt }, { default: ToolRuntime }, NativeToolExecutor, { ToolCallId }] = await Promise.all([
   load('@deepseek-ai/dsh-app-boot'), load('@deepseek-ai/dsh-config-editor'), load('@deepseek-ai/dsh-credentials-local'),
   load('@deepseek-ai/dsh-settings'), load('@deepseek-ai/dsh-system-prompt'), load('@deepseek-ai/dsh-tools'),
-  load('@deepseek-ai/dsh-llm'),
+  load('@deepseek-ai/dsh-tool-executor-native'), load('@deepseek-ai/dsh-llm'),
 ])
 const DshSag = actualProfile ? undefined : await import(pathToFileURL(join(packageRoot, 'lib/index.js')).href)
 const { createCliRuntime } = actualProfile ? {} : await import(pathToFileURL(join(packageRoot, 'lib/cli/runtime.js')).href)
@@ -44,7 +44,7 @@ process.env.SAG_DSH_CONNECTION_FILE = resolve(values.connection)
 const hostVersions = {}
 for (const name of ['dsh-app-boot', 'dsh-settings', 'dsh-credentials-local', 'dsh-tools']) {
   hostVersions[name] = JSON.parse(await readFile(require.resolve(`@deepseek-ai/${name}/package.json`), 'utf8')).version
-  assert.equal(hostVersions[name], '0.2.0-rc.2')
+  assert.equal(hostVersions[name], '0.2.2-rc.5')
 }
 const resultPath = join(evidence, 'registered-tools.json')
 const previous = values['read-only'] ? JSON.parse(await readFile(resultPath, 'utf8')) : undefined
@@ -132,6 +132,7 @@ async function host() {
     child.provide('profileContext', profileContext)
     await child.plugin(SystemPrompt)
     await child.plugin(ToolRuntime)
+    await child.plugin(NativeToolExecutor)
     await child.plugin(LocalCredentialProvider, { dshHome: home, watch: false })
     Object.assign(child.loader.builtins, { 'config-editor': ConfigEditor, settings: SettingsForms, 'dsh-sag': DshSag })
     child.provide('fs', {
@@ -146,7 +147,13 @@ async function host() {
 }
 
 async function call(ctx, name, args, expectError = false) {
-  const response = await ctx.tools.execute({ callId: ToolCallId(`live-${++callSequence}`), name, arguments: args, signal: new AbortController().signal })
+  const id = ToolCallId(`live-${++callSequence}`)
+  const batch = await ctx.tools.execute({
+    calls: [{ type: 'tool-call', id, name, arguments: JSON.stringify(args) }],
+    signal: new AbortController().signal,
+  })
+  const response = batch.results.find(item => item.callId === id)?.result
+  assert.ok(response, 'Expected a settled result for ' + name)
   report.toolCalls.push(redact({ name, arguments: args, isError: response.isError ?? false, value: response.value, content: response.content }))
   assert.equal(response.isError ?? false, expectError, JSON.stringify(redact(response)))
   return expectError ? response : response.value

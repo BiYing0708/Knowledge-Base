@@ -7,6 +7,8 @@ CONTENT = "DW-2412P30 单文件上传上限为 100 MiB。"
 
 
 async def main():
+    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8")
     tasks = {}
     write_lock = asyncio.Lock()
 

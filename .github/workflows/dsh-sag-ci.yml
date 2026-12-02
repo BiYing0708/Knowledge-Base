@@ -54,10 +54,10 @@ jobs:
       - name: Verify independent release boundary
         run: |
           node --test scripts/tests/release.test.mjs
-          node scripts/check-release.mjs
+          node scripts/check-release.mjs --check-package
       - name: Install exact host
         run: |
-          npm install --prefix "$RUNNER_TEMP/dsh-host" --no-audit --no-fund @deepseek-ai/dsh@0.2.0-rc.2
+          npm install --prefix "$RUNNER_TEMP/dsh-host" --no-audit --no-fund @deepseek-ai/dsh@0.2.2-rc.5
           echo "DSH_BIN=$RUNNER_TEMP/dsh-host/node_modules/.bin/dsh" >> "$GITHUB_ENV"
       - name: Verify clean package installation and Web startup
         run: pnpm run check:pack

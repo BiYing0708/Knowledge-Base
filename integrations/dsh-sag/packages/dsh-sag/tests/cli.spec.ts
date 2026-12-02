@@ -1,6 +1,7 @@
 import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import {
   isDirectCliEntry,
@@ -71,13 +72,14 @@ function dependencies(options: {
 
 describe('dsh-sag CLI', () => {
   it('recognizes a pnpm bin symlink as the direct CLI entry without treating an import as execution', () => {
-    const moduleUrl = 'file:///profile/node_modules/@zleap-ai/dsh-sag/lib/cli.js'
-    const resolveRealPath = vi.fn((path: string) => path === '/profile/node_modules/.bin/dsh-sag'
-      ? '/profile/node_modules/@zleap-ai/dsh-sag/lib/cli.js'
-      : path)
+    const modules = join(tmpdir(), 'profile', 'node_modules')
+    const cliPath = join(modules, '@zleap-ai', 'dsh-sag', 'lib', 'cli.js')
+    const moduleUrl = pathToFileURL(cliPath).href
+    const bin = join(modules, '.bin', 'dsh-sag')
+    const resolveRealPath = vi.fn((path: string) => path === bin ? cliPath : path)
 
-    expect(isDirectCliEntry(moduleUrl, '/profile/node_modules/.bin/dsh-sag', resolveRealPath)).toBe(true)
-    expect(isDirectCliEntry(moduleUrl, '/test-runner/vitest.mjs', resolveRealPath)).toBe(false)
+    expect(isDirectCliEntry(moduleUrl, bin, resolveRealPath)).toBe(true)
+    expect(isDirectCliEntry(moduleUrl, join(tmpdir(), 'vitest.mjs'), resolveRealPath)).toBe(false)
     expect(isDirectCliEntry(moduleUrl, undefined, resolveRealPath)).toBe(false)
   })
 

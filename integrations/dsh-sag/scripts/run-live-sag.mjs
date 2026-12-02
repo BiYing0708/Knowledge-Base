@@ -61,7 +61,7 @@ const env = { ...cleanEnvironment,
 }
 const dshBin = process.env.DSH_BIN ?? 'dsh'
 const dshVersion = await promisify(execFile)(dshBin, ['--version'], { env, timeout: 30000 })
-assert.equal(dshVersion.stdout.trim(), '0.2.0-rc.2', 'DSH_BIN must select the exact supported published host')
+assert.equal(dshVersion.stdout.trim(), '0.2.2-rc.5', 'DSH_BIN must select the exact supported published host')
 let dshBinaryPath = dshBin
 if (!isAbsolute(dshBinaryPath)) {
   for (const directory of env.PATH.split(delimiter)) {
@@ -72,7 +72,7 @@ if (!isAbsolute(dshBinaryPath)) {
 const installAnchor = createRequire(await realpath(dshBinaryPath)).resolve('@deepseek-ai/dsh/package.json')
 const hostManifest = JSON.parse(await readFile(installAnchor, 'utf8'))
 assert.equal(hostManifest.name, '@deepseek-ai/dsh')
-assert.equal(hostManifest.version, '0.2.0-rc.2')
+assert.equal(hostManifest.version, '0.2.2-rc.5')
 env.DSH_BIN = dshBinaryPath
 env.DSH_HOME = join(evidence, 'dsh-home')
 const profileDir = join(env.DSH_HOME, 'profiles/live-acceptance')
@@ -139,7 +139,7 @@ async function check(readOnly = false) {
   } finally { clearTimeout(timer) }
 }
 const summary = { backend: 'real SAG API', engine: 'published zleap-sag 0.15.0', modelBoundary: 'deterministic-local-fixture',
-  dshVersion: '0.2.0-rc.2', packageArchive: archive, profileDir, installedPackage,
+  dshVersion: '0.2.2-rc.5', packageArchive: archive, profileDir, installedPackage,
   externalModelsValidated: false, apiOrigin: origin, modelOrigin: `http://127.0.0.1:${modelPort}/v1`, evidenceDirectory: evidence, completed: false, ownedProcessesStopped: false }
 let api
 try {

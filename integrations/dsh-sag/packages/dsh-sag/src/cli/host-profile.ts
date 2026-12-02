@@ -1,8 +1,8 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { basename, delimiter, isAbsolute, join, resolve } from 'node:path'
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import {
-  bundlePatchPaths, evaluatePluginCompatibility, loadOptionalPatches, loadOverlayPatches,
+  assertBundlePlatform, bundlePatchPaths, evaluatePluginCompatibility, loadOptionalPatches, loadOverlayPatches,
   pluginCompatibilityWarning, readProfileManifest, readProfileVersionExemptions, resolveBundleDir,
   type Profile,
 } from '@deepseek-ai/dsh-app-boot'
@@ -27,6 +27,16 @@ export function resolveCliHostInstallation(dir: string, env: NodeJS.ProcessEnv =
   const binaries = (name: string): string[] => {
     if (isAbsolute(name) || name.includes('/') || name.includes('\\')) return [resolve(name)]
     return (env.PATH ?? '').split(delimiter).filter(Boolean).map(path => join(path, name))
+  }
+  // Desktop launches plugin commands with its own Electron binary in Node mode.
+  // Its immutable host packages can differ from old profile-level projections.
+  const desktop = env.DSH_DESKTOP_NODE_EXECUTABLE
+  if (env.ELECTRON_RUN_AS_NODE === '1' && desktop && isAbsolute(desktop)) {
+    const resources = process.platform === 'darwin'
+      ? resolve(dirname(desktop), '..', 'Resources')
+      : join(dirname(desktop), 'resources')
+    const project = join(resources, 'app.asar', 'dsh', 'package.json')
+    if (existsSync(project)) return from(project)
   }
   if (env.DSH_BIN?.trim()) {
     for (const binary of binaries(env.DSH_BIN)) {
@@ -54,6 +64,7 @@ export function loadCliProfile(dir: string): Profile {
       const packageDir = resolveBundleDir('dsh-sag', packageName, host.anchor, dir)
       const manifest = readProfileManifest('dsh-sag', packageDir)
       if (!manifest.dsh?.bundle) throw new Error(`profile bundle ${packageName} declares no dsh.bundle`)
+      assertBundlePlatform(manifest.dsh.bundle.platforms, process.platform)
       const issue = evaluatePluginCompatibility(manifest, exemptions, host.version)
       if (issue && !issue.exempted) throw new Error(pluginCompatibilityWarning(issue))
       const patchPaths = bundlePatchPaths(packageDir, manifest.dsh.bundle)

@@ -2,16 +2,19 @@ import { spawn, spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { boot, readProfilePatches, type ProfileContext } from '@deepseek-ai/dsh-app-boot'
 import ConfigEditor from '@deepseek-ai/dsh-config-editor'
 import { LocalCredentialProvider } from '@deepseek-ai/dsh-credentials-local'
 import SettingsForms from '@deepseek-ai/dsh-settings'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { afterEach, describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
 import * as DshSag from '../src/index.ts'
+import { invokeTool } from './invoke-tool.ts'
 import { withCliProfileLock } from '../src/cli/profile-lock.ts'
 import { resolveCliHostInstallation } from '../src/cli/host-profile.ts'
 import { createCliRuntime } from '../src/cli/runtime.ts'
@@ -32,9 +35,9 @@ async function profile(name = 'chosen') {
   await mkdir(bundle, { recursive: true })
   const hostPackage = join(dir, 'node_modules', '@deepseek-ai', 'dsh')
   await mkdir(hostPackage, { recursive: true })
-  await writeFile(join(hostPackage, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.0-rc.2' }))
+  await writeFile(join(hostPackage, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.2-rc.5' }))
   await writeFile(join(dir, 'package.json'), JSON.stringify({ dsh: { profile: { bundles: ['fixture-bundle'] } } }))
-  await writeFile(join(bundle, 'package.json'), JSON.stringify({ name: 'fixture-bundle', version: '1.0.0', peerDependencies: { '@deepseek-ai/dsh-settings': '0.2.0-rc.2' }, dsh: { bundle: { patch: 'cordis.patch.yml' } } }))
+  await writeFile(join(bundle, 'package.json'), JSON.stringify({ name: 'fixture-bundle', version: '1.0.0', peerDependencies: { '@deepseek-ai/dsh-settings': '0.2.2-rc.5' }, dsh: { bundle: { patch: 'cordis.patch.yml' } } }))
   await writeFile(join(bundle, 'cordis.patch.yml'), `- insert:
     - id: config-editor
       name: cordis:config-editor
@@ -61,6 +64,7 @@ async function host(home: string, dir: string) {
     child.provide('profileContext', profileContext)
     await child.plugin(SystemPrompt)
     await child.plugin(ToolRuntime)
+    await child.plugin(NativeToolExecutor)
     await child.plugin(LocalCredentialProvider, { dshHome: home, watch: false })
     child.loader.builtins['config-editor'] = ConfigEditor
     child.loader.builtins.settings = SettingsForms
@@ -108,11 +112,13 @@ describe('0.2 selected-profile connection persistence', () => {
     const { build } = await import('esbuild')
     const output = join(bundleRoot, 'lib', 'dsh-sag-cli.js')
     await build({
-      entryPoints: [new URL('../src/cli.ts', import.meta.url).pathname], outfile: output,
+      entryPoints: [fileURLToPath(new URL('../src/cli.ts', import.meta.url))], outfile: output,
       bundle: true, platform: 'node', format: 'esm', target: 'node22',
       banner: { js: "import { createRequire as dshSagCreateRequire } from 'node:module'; const require = dshSagCreateRequire(import.meta.url);" },
     })
-    const result = spawnSync(process.execPath, [output, 'doctor'], {
+    // Keep an existing local SAG server from satisfying the fixture's discovery fallback.
+    const offline = 'data:text/javascript,' + encodeURIComponent('globalThis.fetch = async () => { throw new Error("offline fixture") }')
+    const result = spawnSync(process.execPath, ['--import', offline, output, 'doctor'], {
       cwd: dir, encoding: 'utf8', env: { ...process.env, DSH_HOME: home },
     })
     expect(result.status).toBe(1)
@@ -120,18 +126,33 @@ describe('0.2 selected-profile connection persistence', () => {
     expect(result.stderr).not.toMatch(/profile containing dsh-sag|Cannot find|package version/)
   })
 
-  it('resolves the actual PATH symlink when the selected profile carries no host modules', async () => {
+  it('prefers the packaged Desktop host over stale profile projections for Desktop-launched commands', async () => {
+    const { home, dir } = await profile()
+    const desktop = join(home, process.platform === 'darwin' ? 'MacOS' : '.', 'Harness')
+    const project = join(home, process.platform === 'darwin' ? 'Resources' : 'resources', 'app.asar', 'dsh')
+    const installed = join(project, 'node_modules', '@deepseek-ai', 'dsh')
+    await mkdir(installed, { recursive: true })
+    await writeFile(join(project, 'package.json'), '{}')
+    await writeFile(join(installed, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.2-rc.5' }))
+    await writeFile(join(dir, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.0-rc.2' }))
+    expect(resolveCliHostInstallation(dir, { ELECTRON_RUN_AS_NODE: '1', DSH_DESKTOP_NODE_EXECUTABLE: desktop })).toEqual({
+      anchor: await realpath(join(installed, 'package.json')), version: '0.2.2-rc.5',
+    })
+  })
+
+  it('resolves the PATH installation when the selected profile carries no host modules', async () => {
     const { home, dir } = await profile()
     await rm(join(dir, 'node_modules', '@deepseek-ai', 'dsh'), { recursive: true })
     const installed = join(home, 'installed-host', 'node_modules', '@deepseek-ai', 'dsh')
     const bin = join(home, 'installed-host', 'bin')
     await mkdir(join(installed, 'lib'), { recursive: true })
     await mkdir(bin)
-    await writeFile(join(installed, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.0-rc.2' }))
+    await writeFile(join(installed, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.2-rc.5' }))
     await writeFile(join(installed, 'lib', 'bin.js'), '')
-    await symlink(join(installed, 'lib', 'bin.js'), join(bin, process.platform === 'win32' ? 'dsh.cmd' : 'dsh'))
+    if (process.platform === 'win32') await writeFile(join(bin, 'dsh.cmd'), '@echo off\n')
+    else await symlink(join(installed, 'lib', 'bin.js'), join(bin, 'dsh'))
     expect(resolveCliHostInstallation(dir, { PATH: bin })).toEqual({
-      anchor: await realpath(join(installed, 'package.json')), version: '0.2.0-rc.2',
+      anchor: await realpath(join(installed, 'package.json')), version: '0.2.2-rc.5',
     })
     await writeFile(join(installed, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh' }))
     expect(() => resolveCliHostInstallation(dir, { PATH: bin })).toThrow(/cannot resolve the installed dsh package/)
@@ -222,7 +243,7 @@ describe('0.2 selected-profile connection persistence', () => {
     const hosted = await host(home, dir)
     try {
       await expect(hosted.ctx.credentials.readRecord(SAG_CREDENTIAL_KEY)).resolves.toMatchObject({ payload: { accessToken: descriptor.accessToken } })
-      const status = await hosted.ctx.tools.execute({ callId: ToolCallId('saved-only'), name: 'sag_status', arguments: {}, signal: new AbortController().signal })
+      const status = await invokeTool(hosted.ctx, { callId: ToolCallId('saved-only'), name: 'sag_status', arguments: {}, signal: new AbortController().signal })
       expect(status.isError).toBe(true)
     } finally { await hosted.dispose() }
   })

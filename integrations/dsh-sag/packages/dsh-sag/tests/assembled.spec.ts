@@ -8,9 +8,11 @@ import type { FileSystem } from '@deepseek-ai/dsh-fs'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as DshSag from '../src/index.ts'
+import { invokeTool } from './invoke-tool.ts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const fakeRoot = resolve(root, 'examples/local/fake-runtime')
@@ -162,36 +164,37 @@ describe('assembled keyless plugin', () => {
         const ctx = new Context()
         const system = ctx.plugin(SystemPrompt)
         const tools = ctx.plugin(ToolRuntime)
+        const executor = ctx.plugin(NativeToolExecutor)
         const settings = ctx.plugin(MemorySettingsProvider)
-        resources.push(system, tools, settings)
+        resources.push(system, tools, executor, settings)
         provideLocalServices(ctx, uploadPath, bytes)
-        await Promise.all([system, tools, settings])
+        await Promise.all([system, tools, executor, settings])
         const plugin = ctx.plugin(DshSag, { discoveryUrls: [server.origin] })
         resources.push(plugin)
         await plugin
-        const sources = await ctx.tools.execute({
+        const sources = await invokeTool(ctx, {
           callId: ToolCallId('local-sources'), name: 'sag_list_sources', signal: new AbortController().signal, arguments: {},
         })
-        const status = await ctx.tools.execute({
+        const status = await invokeTool(ctx, {
           callId: ToolCallId('local-status'), name: 'sag_status', signal: new AbortController().signal, arguments: {},
         })
-        const upload = await ctx.tools.execute({
+        const upload = await invokeTool(ctx, {
           callId: ToolCallId('local-upload'), name: 'sag_upload_file', signal: new AbortController().signal,
           arguments: { path: uploadPath },
         })
         const uploadValue = value<{ readonly documentId: string }>(upload)
-        const document = await ctx.tools.execute({
+        const document = await invokeTool(ctx, {
           callId: ToolCallId('local-document'), name: 'sag_get_document', signal: new AbortController().signal,
           arguments: { document_id: uploadValue.documentId },
         })
-        const search = await ctx.tools.execute({
+        const search = await invokeTool(ctx, {
           callId: ToolCallId('local-search'), name: 'sag_search', signal: new AbortController().signal,
           arguments: { query: 'hello SAG' },
         })
         const searchValue = value<{ readonly evidences: readonly { readonly evidenceRef: string }[] }>(search)
         const evidenceRef = searchValue.evidences[0]?.evidenceRef
         if (evidenceRef === undefined) throw new Error('fake SAG returned no evidence')
-        const read = await ctx.tools.execute({
+        const read = await invokeTool(ctx, {
           callId: ToolCallId('local-read'), name: 'sag_read', signal: new AbortController().signal,
           arguments: { evidence_ref: evidenceRef },
         })
@@ -238,16 +241,17 @@ describe('assembled keyless plugin', () => {
       const ctx = new Context()
       const system = ctx.plugin(SystemPrompt)
       const tools = ctx.plugin(ToolRuntime)
+      const executor = ctx.plugin(NativeToolExecutor)
       const settings = ctx.plugin(MemorySettingsProvider)
-      resources.push(system, tools, settings)
+      resources.push(system, tools, executor, settings)
       provideLocalServices(ctx, '/unused.md', new Uint8Array())
-      await Promise.all([system, tools, settings])
+      await Promise.all([system, tools, executor, settings])
       const plugin = ctx.plugin(DshSag, { discoveryUrls: [server.origin] })
       resources.push(plugin)
       await plugin
 
-      const status = await ctx.tools.execute({ callId: ToolCallId('reduced-status'), name: 'sag_status', signal: new AbortController().signal, arguments: {} })
-      const search = await ctx.tools.execute({ callId: ToolCallId('reduced-search'), name: 'sag_search', signal: new AbortController().signal, arguments: { query: 'hello SAG' } })
+      const status = await invokeTool(ctx, { callId: ToolCallId('reduced-status'), name: 'sag_status', signal: new AbortController().signal, arguments: {} })
+      const search = await invokeTool(ctx, { callId: ToolCallId('reduced-search'), name: 'sag_search', signal: new AbortController().signal, arguments: { query: 'hello SAG' } })
       expect(status).toMatchObject({ isError: false, value: { capabilities: ['knowledge.search', 'future.unknown'] } })
       expect(search).toMatchObject({ isError: false, value: { evidences: [expect.objectContaining({ sourceId: 'source-1' })] } })
       expect(server.requests).not.toContain('GET /api/v1/sources')
@@ -258,7 +262,7 @@ describe('assembled keyless plugin', () => {
         ['sag_read', { evidence_ref: 'not-decoded' }],
         ['sag_get_document', { source_id: 'source-1', document_id: 'document-1' }],
       ] as const) {
-        await expect(ctx.tools.execute({ callId: ToolCallId(`reduced-${name}`), name, signal: new AbortController().signal, arguments: args })).resolves.toMatchObject({ isError: true })
+        await expect(invokeTool(ctx, { callId: ToolCallId(`reduced-${name}`), name, signal: new AbortController().signal, arguments: args })).resolves.toMatchObject({ isError: true })
       }
       expect(server.requests).toEqual(before)
     } finally {
@@ -273,22 +277,24 @@ describe('assembled keyless plugin', () => {
     const ctx = new Context()
     const system = ctx.plugin(SystemPrompt)
     const tools = ctx.plugin(ToolRuntime)
+    const executor = ctx.plugin(NativeToolExecutor)
     const subprocess = ctx.plugin(LocalSubprocessRuntime)
-    await Promise.all([system, tools, subprocess])
+    await Promise.all([system, tools, executor, subprocess])
     const plugin = ctx.plugin(DshSag, {
       mode: 'embedded',
-      pythonCommand: 'python3', envFile: '/unused/fake.env', cwd: fakeRoot,
+      pythonCommand: process.env.DSH_SAG_TEST_PYTHON ?? (process.platform === 'win32' ? 'python.exe' : 'python3'),
+      envFile: '/unused/fake.env', cwd: fakeRoot,
       namespaces: [{ id: 'product-docs', label: '产品文档' }],
     })
     await plugin
     try {
-      const search = await ctx.tools.execute({
+      const search = await invokeTool(ctx, {
         callId: ToolCallId('search-1'), name: 'sag_search', signal: new AbortController().signal,
         arguments: { query: 'DW-2412P30 上传限制' },
       })
       const evidenceRef = value<{ readonly evidences: readonly { readonly evidenceRef: string }[] }>(search).evidences[0]?.evidenceRef
       if (evidenceRef === undefined) throw new Error('fake embedded SAG returned no evidence')
-      const read = await ctx.tools.execute({
+      const read = await invokeTool(ctx, {
         callId: ToolCallId('read-1'), name: 'sag_read', signal: new AbortController().signal,
         arguments: { evidence_ref: evidenceRef },
       })
@@ -301,7 +307,7 @@ describe('assembled keyless plugin', () => {
 
       const expectedCancel = JSON.parse(await readFile(resolve(root, 'examples/local/expected/cancel.json'), 'utf8'))
       const controller = new AbortController()
-      const cancelled = ctx.tools.execute({
+      const cancelled = invokeTool(ctx, {
         callId: ToolCallId('search-cancel'), name: 'sag_search', signal: controller.signal,
         arguments: { query: 'slow cancellation probe' },
       })
@@ -311,6 +317,7 @@ describe('assembled keyless plugin', () => {
     } finally {
       await plugin.dispose()
       await subprocess.dispose()
+      await executor.dispose()
       await tools.dispose()
       await system.dispose()
     }
