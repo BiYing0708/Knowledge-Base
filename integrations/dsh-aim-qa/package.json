@@ -1,0 +1,37 @@
+{
+  "name": "dsh-aim-qa",
+  "version": "0.3.3",
+  "description": "Ask the AIM web agent from a DeepSeek Harness conversation",
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=24" },
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./client": "./src/ui.js",
+    "./package.json": "./package.json",
+    "./cordis.patch.yml": "./cordis.patch.yml"
+  },
+  "files": ["src", "cordis.patch.yml", "README.md", "LICENSE"],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-conversation", "@deepseek-ai/dsh-client-ui-chat"]
+    }
+  },
+  "dependencies": {
+    "mdast-util-from-markdown": "2.0.3",
+    "zod": "4.6.6"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/schemastery": "3.19.0",
+    "@deepseek-ai/dsh-llm": "0.2.2-rc.5"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "check:api": "node --test scripts/check-api.mjs",
+    "check:host": "node scripts/check-host.mjs"
+  }
+}
