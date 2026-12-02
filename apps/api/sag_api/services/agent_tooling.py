@@ -414,6 +414,7 @@ def _enabled_tool_names(agent, *, has_sources: bool = False, knowledge_only: boo
 
 def _adapt_tool(
     host_tool, host_context: HostToolContext, citations: list[dict], *, citation_offset: int = 0,
+    include_passages: bool = False,
 ) -> AgentTool:
     name = host_tool.meta.name
     timeout_seconds = None
@@ -468,6 +469,15 @@ def _adapt_tool(
                 result = HostToolResult(content="（无相关资料）", data={"section_count": 0})
                 sections = []
                 graph = None
+            elif include_passages:
+                passages = {
+                    (sources_by_config[s.source_config_id].id, s.chunk_id): s.content for s in sections
+                    if s.chunk_id and s.source_config_id in sources_by_config
+                }
+                for citation in result.citations:
+                    passage = passages.get((citation.get("source_id"), citation.get("chunk_id")))
+                    if passage:
+                        citation["original_text"] = passage
         citations.extend(result.citations)
         count = int(result.data.get("section_count") or len(result.citations) or 0)
         raw_external_references = result.data.get("external_references")

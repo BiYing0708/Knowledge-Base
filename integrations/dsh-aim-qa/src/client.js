@@ -4,7 +4,8 @@ import { createHash, randomUUID } from 'node:crypto'
 function historyNamespace(origin, bearer) {
   let subject = bearer
   try {
-    const claims = JSON.parse(Buffer.from(bearer.split('.')[1], 'base64url').toString('utf8'))
+    const jwt = bearer.replace(/^aim_qa_local\./u, '')
+    const claims = JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString('utf8'))
     if (typeof claims.sub === 'string' && claims.sub) subject = claims.sub
   } catch {
     // Opaque credentials still get their own isolated local history.
@@ -19,6 +20,7 @@ function historyNamespace(origin, bearer) {
 export function createAimClient({
   baseUrl = process.env.AIM_QA_BASE_URL || 'http://127.0.0.1:8000',
   token = process.env.AIM_QA_TOKEN,
+  refreshToken,
   fetchImpl = globalThis.fetch,
 } = {}) {
   if (typeof token !== 'string' || !token.trim()) {
@@ -31,14 +33,17 @@ export function createAimClient({
     throw new Error('连接远程 AIM 服务时，请使用 HTTPS 保护登录令牌。')
   }
   const runs = new Map()
+  const namespace = historyNamespace(origin, token.trim())
 
   async function post(agentId, action, body, signal) {
+    const current = refreshToken ? await refreshToken() : token.trim()
+    if (historyNamespace(origin, current) !== namespace) throw new Error('本机 AIM 身份已更改，请重新提问。')
     const url = new URL(origin)
     url.pathname = origin.pathname.replace(/\/$/, '') +
       '/api/v1/agents/' + encodeURIComponent(agentId) + '/qa/' + action
     const response = await fetchImpl(url, {
       method: 'POST', redirect: 'error', signal,
-      headers: { Authorization: 'Bearer ' + token.trim(), 'Content-Type': 'application/json' },
+      headers: { Authorization: 'Bearer ' + current, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     })
     if (!response.ok) {
@@ -48,12 +53,12 @@ export function createAimClient({
       if (action === 'execute' && response.status === 422 && error?.error?.code === 'validation_error') {
         return { content: error.error.message || '工具参数无效。', is_error: true }
       }
-      const hint = response.status === 401 ? '请重新登录 AIM 并更新 AIM_QA_TOKEN。' :
+      const hint = response.status === 401 ? '请检查本机 AIM 是否已更新并正在运行，或更新远程登录凭据。' :
         response.status === 404 ? '请检查 AIM 后端版本及所选助手。' : ''
       throw new Error(['AIM ' + action + ' (HTTP ' + response.status + ')', error?.error?.message, hint]
         .filter(Boolean).join(' '))
     }
-    return response.json()
+    return action === 'image' ? response : response.json()
   }
 
   function requireRun(runId) {
@@ -63,14 +68,14 @@ export function createAimClient({
   }
 
   return {
-    historyNamespace: historyNamespace(origin, token.trim()),
+    historyNamespace: namespace,
     async prepare({ query, agentId = 'default', sourceIds = [], webEnabled = false, signal }) {
       const plan = await post(agentId, 'plan', {
         query, source_ids: sourceIds, web_enabled: webEnabled,
       }, signal)
       if (!plan.turn_token || !Array.isArray(plan.tools)) throw new Error('AIM 返回了无效的问答策略。')
       const runId = randomUUID()
-      runs.set(runId, { agentId, token: plan.turn_token, evidence: [], offset: 0 })
+      runs.set(runId, { agentId, token: plan.turn_token, evidence: [], offset: 0, images: new Map() })
       return {
         runId, systemPrompt: plan.system_prompt, initialToolChoice: plan.initial_tool_choice,
         maxTurns: plan.max_turns, sources: plan.sources,
@@ -85,12 +90,26 @@ export function createAimClient({
       }, signal)
       if (typeof result.content !== 'string') throw new Error('AIM 工具未返回有效的内容。')
       const { receipt, citations = [], external_references = [] } = result
+      for (const [url, ticket] of Object.entries(result.images || {})) {
+        if (typeof ticket === 'string') run.images.set(url, ticket)
+      }
       if (citations.length || external_references.length) {
         if (!receipt) throw new Error('AIM 证据缺少校验凭据，请检查后端版本。')
         run.evidence.push({ receipt, citations, external_references })
         run.offset += citations.length
       }
       return { content: result.content, details: result.details, isError: Boolean(result.is_error) }
+    },
+    imageAccess(runId) {
+      const run = requireRun(runId)
+      return {
+        origin, urls: [...run.images.keys()],
+        read(url, signal) {
+          const ticket = run.images.get(url)
+          if (!ticket) throw new Error('该图片未出现在本轮检索结果中。')
+          return post(run.agentId, 'image', { turn_token: run.token, url, ticket }, signal)
+        },
+      }
     },
     async finalize({ runId, output, signal }) {
       const run = requireRun(runId)

@@ -9,7 +9,6 @@ if (!process.argv[2] || process.argv.slice(3).some(option => option !== '--live'
   throw new Error('Usage: node scripts/check-host.mjs <plugin.tgz> [--live]')
 }
 const live = process.argv.includes('--live')
-if (live && !process.env.AIM_QA_TOKEN) throw new Error('--live requires AIM_QA_TOKEN for the target AIM service')
 const archive = await realpath(process.argv[2])
 const temporaryRoot = await realpath(tmpdir())
 const root = await mkdtemp(join(temporaryRoot, 'aim-qa-host-'))

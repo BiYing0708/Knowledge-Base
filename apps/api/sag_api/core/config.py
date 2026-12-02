@@ -111,6 +111,8 @@ class Settings(BaseSettings):
     dify_api_key: str | None = None
     # 供桌面端启动时写入本地 DSH 连接文件的公开地址与可选文件位置。
     dsh_public_url: str = "http://127.0.0.1:8000"
+    dsh_local_qa_enabled: bool = True
+    dsh_qa_profile: str = ""
     dsh_connection_file: str | None = None
     dsh_local_discovery: bool = False
     dsh_local_discovery_bind_address: str = "127.0.0.1"

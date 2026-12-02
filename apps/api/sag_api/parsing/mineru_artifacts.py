@@ -256,6 +256,12 @@ def _image_targets(markdown: str) -> Iterator[tuple[int, int]]:
             position = suffix.end()
 
 
+def image_destinations(markdown: str) -> Iterator[str]:
+    """Yield image links using the same destination grammar as the parser cache."""
+    for start, end in _image_targets(markdown):
+        yield markdown[start:end]
+
+
 def _rewrite_images(markdown: str, resolve: Callable[[str, str], str | None]) -> str:
     parts = []
     previous = 0

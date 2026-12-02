@@ -1,5 +1,5 @@
 /** Run one isolated QA turn using only the tool capabilities granted by AIM. */
-const FINAL_INSTRUCTION = '工具轮数已用尽。请根据本轮已有证据给出最终回答，明确说明缺失的信息。'
+export const FINAL_INSTRUCTION = '工具轮数已用尽。请根据本轮已有证据给出最终回答，明确说明缺失的信息。'
 
 function scopedMessages(messages, instruction) {
   if (!instruction) return [...messages]
@@ -7,7 +7,7 @@ function scopedMessages(messages, instruction) {
   return [{ ...system, content: [system.content, instruction].filter(Boolean).join('\n\n') }, ...history]
 }
 
-function choiceForStep(choice, tools) {
+export function choiceForStep(choice, tools) {
   if (choice === 'none') return { tools: [], instruction: '', mustCall: false }
   if (choice === 'auto') return { tools, instruction: '', mustCall: false }
   if (choice === 'required' && tools.length > 0) {
@@ -19,7 +19,7 @@ function choiceForStep(choice, tools) {
   return { tools: [target], instruction: `本步必须调用工具 ${name}，请为它生成合适的参数。`, mustCall: true }
 }
 
-function responseProblem(response, allowed, mustCall) {
+export function responseProblem(response, allowed, mustCall) {
   if (!response || typeof response.content !== 'string' || !Array.isArray(response.toolCalls)) {
     return '需要有效的助手消息和工具调用列表。'
   }

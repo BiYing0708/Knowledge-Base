@@ -917,6 +917,38 @@ async def test_asset_links_follow_visible_publications(publication_body, tmp_pat
 
         await publish_image(document, b"first upload", legacy=True)
         initial_url = await preview_link(document)
+        # The DSH image route serves the same published bytes using a turn-bound
+        # grant. Exercise it through the actual plan, search and file responses.
+        from sag_api.tools.base import ToolResult
+        from sag_api.tools.builtin import SearchContextTool
+
+        async def search_image(_tool, _arguments, _context):
+            return ToolResult(
+                content=f"![登记表]({initial_url})",
+                citations=[{"n": 1, "source_id": source.id, "chunk_id": "form"}],
+            )
+
+        monkeypatch.setattr(SearchContextTool, "invoke", search_image)
+        account = await client.post("/api/v1/auth/register", json={
+            "email": f"{uuid4().hex}@example.test", "password": "image-test-password",
+        })
+        assert account.status_code == 201
+        auth = {"authorization": "Bearer " + account.json()["access_token"]}
+        qa = "/api/v1/agents/default/qa"
+        query = {"query": "请显示登记表", "source_ids": [source.id]}
+        plan = (await client.post(qa + "/plan", json=query, headers=auth)).json()
+        turn = {"turn_token": plan["turn_token"]}
+        lookup = {**turn, "name": "search_context", "arguments": {"query": "登记表"}}
+        result = await client.post(qa + "/execute", json=lookup, headers=auth)
+        assert result.status_code == 200, result.text
+        request = {**turn, "url": initial_url, "ticket": result.json()["images"][initial_url]}
+        shown = await client.post(qa + "/image", json=request, headers=auth)
+        assert shown.status_code == 200 and shown.content == b"first upload"
+        assert shown.headers["content-type"] == "image/jpeg"
+        assert (await client.post(qa + "/image", json=request)).status_code == 401
+        another_turn = (await client.post(qa + "/plan", json=query, headers=auth)).json()["turn_token"]
+        for change in [{"url": initial_url.replace("page.jpg", "other.jpg")}, {"turn_token": another_turn}]:
+            assert (await client.post(qa + "/image", json={**request, **change}, headers=auth)).status_code == 403
         legacy_url = initial_url.partition("?")[0]
         assert initial_url != legacy_url
         for url in (initial_url, legacy_url):
@@ -927,6 +959,7 @@ async def test_asset_links_follow_visible_publications(publication_body, tmp_pat
         peer_url = await preview_link(peer)
         await publish_image(document, b"new publication")
         current_url = await preview_link(document)
+        assert (await client.post(qa + "/image", json=request, headers=auth)).status_code == 404
         assert current_url.partition("?")[0] == peer_url.partition("?")[0]
         assert (await client.get(current_url)).content == b"new publication"
         assert (await client.get(peer_url)).content == b"peer"

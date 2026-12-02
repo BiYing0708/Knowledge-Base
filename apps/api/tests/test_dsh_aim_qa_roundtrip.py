@@ -161,6 +161,14 @@ async def test_dsh_aim_qa_http_roundtrip(publication_source, monkeypatch):
             assert "event: run.completed" in stream.text, stream.text
             history = (await client.get(f"{thread_url}/messages")).json()["items"]
             saved = next(item for item in history if item["role"] == "assistant")
-            assert plugin_answer == {"output": saved["content"], "citations": saved["citations"]}
+            assert [item["original_text"] for item in plugin_answer["citations"]] == [
+                passage for _, passage in texts.values()
+            ]
+            shared_citations = [
+                {key: value for key, value in item.items() if key != "original_text"}
+                for item in plugin_answer["citations"]
+            ]
+            assert plugin_answer["output"] == saved["content"]
+            assert shared_citations == saved["citations"]
     assert [request["query"] for request in search_requests] == ["release date"]
     assert invocations == ["验收"]

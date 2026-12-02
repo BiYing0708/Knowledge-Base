@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -62,6 +63,9 @@ async def lifespan(app: FastAPI):
     storage_bootstrap = bind_storage_bootstrap(app, settings, SessionLocal)
     storage_status = await storage_bootstrap.inspect()
 
+    from sag_api.services.qa_local import refresh_local_profile
+
+    qa_profile_task = asyncio.create_task(refresh_local_profile())
     try:
         if storage_status.runtime_ready:
             await storage_bootstrap.install_runtime()
@@ -69,6 +73,9 @@ async def lifespan(app: FastAPI):
             log.info("存储引导等待用户选择 phase=%s", storage_status.phase.value)
         yield
     finally:
+        qa_profile_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await qa_profile_task
         failures: list[BaseException] = []
         for cleanup in (
             storage_bootstrap.wait,  # [storage-bootstrap]
