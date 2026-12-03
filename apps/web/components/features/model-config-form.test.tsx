@@ -517,6 +517,12 @@ describe("resetting all knowledge base vectors", () => {
     expect(resetButton().disabled).toBe(true);
     await edit("#emb-model", "next-target");
     expect(resetButton().disabled).toBe(false);
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await mount();
+    expect(container.textContent).not.toContain(english.ModelConfig.resetComplete);
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(container.textContent).not.toContain(english.ModelConfig.resetComplete);
   });
 });
 

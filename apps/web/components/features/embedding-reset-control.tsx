@@ -47,6 +47,7 @@ export function EmbeddingResetControl({ disabled, enableHint, readDraft, onBusy,
   const [loaded, setLoaded] = React.useState(false);
   const [refresh, setRefresh] = React.useState(0);
   const previous = React.useRef<EmbeddingResetJob | null | undefined>(undefined);
+  const hiddenId = React.useRef<string | null>(null);
   const revision = React.useRef(0);
   const busy = testing || preview !== null || isActive(job);
   React.useEffect(() => { onBusy(busy); }, [busy, onBusy]);
@@ -65,7 +66,12 @@ export function EmbeddingResetControl({ disabled, enableHint, readDraft, onBusy,
         if (controller.signal.aborted || currentRevision !== revision.current) return;
         const prior = previous.current;
         previous.current = latest;
-        setJob(latest);
+        if (prior === undefined && latest && !isActive(latest)) {
+          hiddenId.current = latest.id;
+        } else if (isActive(latest)) {
+          hiddenId.current = null;
+        }
+        setJob(latest && latest.id !== hiddenId.current ? latest : null);
         setLoaded(true);
         setReadError(false);
         if (isActive(latest)) timer = setTimeout(poll, 1500);
@@ -111,6 +117,7 @@ export function EmbeddingResetControl({ disabled, enableHint, readDraft, onBusy,
     if (!preview) return false;
     try {
       const accepted = await api.startEmbeddingReset(preview.draft, preview.result.confirmation_token);
+      hiddenId.current = null;
       revision.current += 1;
       previous.current = accepted;
       setJob(accepted);

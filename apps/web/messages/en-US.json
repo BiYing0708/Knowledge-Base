@@ -296,7 +296,8 @@
   "ModelNames": {
     "separator": ", ",
     "extraction": "Extraction model: {names}",
-    "embedding": "Embedding model: {names}"
+    "embedding": "Embedding model: {names}",
+    "withDimensions": "{model} ({dimensions} dimensions)"
   },
   "SourceCard": {
     "deleteSubmitted": "Deletion request submitted",
@@ -857,7 +858,7 @@
     "resetWarning": "This will rebuild vectors using existing chunks, events, and entities. Sources affected: {sources}. Documents affected: {documents}. Search will switch models when the rebuild is complete.",
     "resetPriorModels": "Models used by published documents",
     "resetPrevious": "{model} · dimensions: {dimensions} · documents: {count}",
-    "resetCheckedTarget": "The rebuild will use {model} ({dimensions} dimensions), which passed the connection test.",
+    "resetCheckedTarget": "Will use {model} ({dimensions} dimensions) to reset knowledge base vectors.",
     "resetUnknownModel": "Unrecorded model",
     "resetUnknownDimensions": "unknown",
     "resetNoDocuments": "no published documents",

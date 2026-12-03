@@ -296,7 +296,8 @@
   "ModelNames": {
     "separator": "、",
     "extraction": "抽取模型：{names}",
-    "embedding": "嵌入模型：{names}"
+    "embedding": "向量模型：{names}",
+    "withDimensions": "{model} ({dimensions}维)"
   },
   "SourceCard": {
     "deleteSubmitted": "删除请求已提交",
@@ -857,7 +858,7 @@
     "resetWarning": "确认后将重建 {sources} 个信源、{documents} 篇文档的向量，沿用已有的分块、事件和实体。全部完成后切换检索模型。",
     "resetPriorModels": "已发布文档使用的模型",
     "resetPrevious": "{model}（维度 {dimensions}，{count} 篇文档）",
-    "resetCheckedTarget": "将改用已通过测试的 {model}（{dimensions} 维）。",
+    "resetCheckedTarget": "将使用 {model}({dimensions}维) 模型 重置知识库向量",
     "resetUnknownModel": "模型未记录",
     "resetUnknownDimensions": "未知",
     "resetNoDocuments": "暂无已发布文档",

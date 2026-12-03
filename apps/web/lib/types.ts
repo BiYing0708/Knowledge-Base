@@ -71,7 +71,7 @@ export interface Source {
   connector_kind: string;
   status: SourceStatus;
   extraction_models?: string[];
-  embedding_models?: string[];
+  embedding_models?: { model: string; dimensions?: number | null }[];
   deletion_job?: BackgroundJob | null;
   document_count: number;
   chunk_count: number;
