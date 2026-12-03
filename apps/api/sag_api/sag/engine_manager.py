@@ -231,12 +231,15 @@ class EngineManager:
         _, target = self._reset_configs(source, target_settings, generation)
         await verify_published_vectors(target, source.sag_source_config_id if source else None, sag_source_ids)
 
-    async def discard_vector_generation(self, generation: str, sources: Sequence[Source]) -> None:
+    async def discard_vector_generation(self, generation: str | None, sources: Sequence[Source]) -> None:
         from sag_api.sag.vector_generation import discard_destination, generation_name
 
         active = getattr(self._settings, "active_vector_generation", None)
-        if not generation or (active and generation_name(active) == generation_name(generation)):
-            raise ValueError("Cannot remove the default or active vector generation")
+        if generation is None:
+            if not active:
+                raise ValueError("Cannot remove the default vector generation while it is active")
+        elif not generation or (active and generation_name(active) == generation_name(generation)):
+            raise ValueError("Cannot remove the active vector generation")
         base = build_engine_config(self._settings.model_copy(update={"active_vector_generation": None}))
         data_dirs = {base.data_dir, *(self._config_for(source).data_dir for source in sources)}
         await discard_destination(base, generation, data_dirs)

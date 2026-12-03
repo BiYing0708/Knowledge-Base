@@ -132,13 +132,17 @@ async def prepare_sql_destination(base, target):
         await runtime.close()
 
 
-async def discard_destination(base, generation, data_dirs):
-    name = generation_name(generation)
+async def discard_destination(base, generation: str | None, data_dirs):
+    name = generation_name(generation) if generation is not None else None
     provider = base.vector.provider
     if provider == "lancedb":
         for data_dir in set(data_dirs):
-            root = Path(data_dir).resolve() / "vector-generations"
-            target = root / name
+            if name is None:
+                root = Path(data_dir).resolve()
+                target = root / "lancedb"
+            else:
+                root = Path(data_dir).resolve() / "vector-generations"
+                target = root / name
             if target.exists():
                 if target.resolve().parent != root or target.is_symlink():
                     raise ValueError("Unexpected vector generation directory")
@@ -149,11 +153,23 @@ async def discard_destination(base, generation, data_dirs):
         try:
             raw = store._raw()
             for index in MODE_INDEX_NAMES["normal"]:
-                physical = f"{name}-{index}"
+                physical = f"{name}-{index}" if name else index
                 if await raw.index_exists(physical):
                     await raw.delete_index(physical)
         finally:
             await store.close()
+        return
+    if name is None:
+        runtime = SqlRuntime(base.vector.connection)
+        try:
+            async with runtime.engine().connect() as conn:
+                conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
+                if provider in {"pgvector", "oceanbase"}:
+                    quote = '"' if provider == "pgvector" else "`"
+                    for index in MODE_INDEX_NAMES["normal"]:
+                        await conn.exec_driver_sql(f"DROP TABLE IF EXISTS {quote}{index}{quote}")
+        finally:
+            await runtime.close()
         return
     _check_generation_database(base, name)
     runtime = SqlRuntime(base.vector.connection)

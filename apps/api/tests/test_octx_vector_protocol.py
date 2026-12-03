@@ -657,6 +657,21 @@ async def test_vector_reset_isolated_generation_rebuilds_published_records(tmp_p
         await target.resources.vector.delete("entity_vectors", [missing.id])
         with pytest.raises(RuntimeError, match="Missing or misrouted entities"):
             await manager.verify_source_vectors(source, [document_id], next_settings, generation)
+        with pytest.raises(ValueError, match="Cannot remove the default vector generation"):
+            await manager.discard_vector_generation(None, [source])
+        await old.aclose()
+        await manager.apply_settings(next_settings, reset_engines=True)
+        assert (Path(first.data_dir) / "lancedb").is_dir()
+        await manager.discard_vector_generation(None, [source])
+        assert not (Path(first.data_dir) / "lancedb").exists()
+        assert (Path(first.data_dir) / "sag.db").is_file()
+        from sag_api.sag.vector_generation import generation_name
+        from sag_api.upgrades.detector import detect_storage
+        from sag_api.upgrades.types import StorageLayout, StorageVersion
+
+        assert (Path(first.data_dir) / "vector-generations" / generation_name(generation)).is_dir()
+        probe = detect_storage(StorageLayout.from_settings(next_settings), next_settings)
+        assert probe.version is StorageVersion.CURRENT
     finally:
         await target.aclose()
         await old.aclose()

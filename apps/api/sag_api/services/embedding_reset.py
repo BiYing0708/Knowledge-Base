@@ -221,13 +221,13 @@ async def confirm(session: AsyncSession, user_id: str, body: ResetConfirmation, 
 
 
 async def _discard(session, engine_manager, generation: str | None) -> None:
-    if generation:
-        try:
-            await wait_for_vector_readers(SessionLocal, generation)
-            sources = list((await session.scalars(select(Source))).all())
-            await engine_manager.discard_vector_generation(generation, sources)
-        except Exception as exc:
-            log.warning("向量索引清理失败 generation=%s error_type=%s", generation, type(exc).__name__)
+    label = generation or "default"
+    try:
+        await wait_for_vector_readers(SessionLocal, label)
+        sources = list((await session.scalars(select(Source))).all())
+        await engine_manager.discard_vector_generation(generation, sources)
+    except Exception as exc:
+        log.warning("向量索引清理失败 generation=%s error_type=%s", label, type(exc).__name__)
 
 
 async def run_reset(session: AsyncSession, job: Job, *, engine_manager, job_queue=None) -> None:

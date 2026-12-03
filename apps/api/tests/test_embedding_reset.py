@@ -128,6 +128,8 @@ async def test_reset_probes_before_confirmation_and_only_publishes_complete_vect
             assert "pending-secret" not in str(result)
             assert result["status"] == ("failed" if fail_build else "succeeded")
             assert stock.active_vector_generation == (None if fail_build else job_id)
+            manager.discard_vector_generation.assert_awaited_once()
+            assert manager.discard_vector_generation.await_args.args[0] == (job_id if fail_build else None)
             async with sessions() as session:
                 assert await session.scalar(select(Setting.id).where(Setting.scope == "embedding_reset")) is None
                 documents = list((await session.scalars(select(Document).order_by(Document.id))).all())
