@@ -339,6 +339,36 @@ class SearchContextTool(Tool):
             list(graph.events) if graph is not None else None,
             source_refs=source_refs,
         )
+        image_hits = []
+        try:
+            from sag_api.sag.image_vectors import (
+                DEFAULT_IMAGE_TOP_K,
+                embed_query_vector,
+                is_image_embedding_enabled,
+                search_images,
+            )
+
+            runtime_settings = getattr(ctx.engine_manager, "_settings", settings)
+            if query and is_image_embedding_enabled(runtime_settings):
+                img_vector = await embed_query_vector(runtime_settings, text=query)
+                if img_vector is not None:
+                    image_hits = await search_images(
+                        runtime_settings.data_dir,
+                        img_vector,
+                        source_ids=[source.id for source in ctx.sources],
+                        top_k=DEFAULT_IMAGE_TOP_K,
+                    )
+        except Exception:  # noqa: BLE001 - 旁路图片召回失败不阻断文本检索
+            log.warning("Agent 旁路图片检索失败，已忽略", exc_info=True)
+        if image_hits:
+            source_names = {source.id: source.name for source in ctx.sources}
+            image_lines = ["【相关知识库图片（多模态检索）】"]
+            for hit in image_hits:
+                label = hit.caption or hit.heading or "知识库图片"
+                src_name = source_names.get(hit.source_id, "")
+                meta = f"（来源：{src_name}）" if src_name else ""
+                image_lines.append(f"- ![{label}]({hit.image_url}){meta}")
+            content = f"{content}\n\n" + "\n".join(image_lines)
         if strategy == "multi_jev" and outcome.stats.get("fallback_used"):
             content = "（JEV 精排未完成，本次返回粗排结果）\n" + content
         return ToolResult(
