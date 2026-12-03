@@ -21,6 +21,7 @@ import {
 import { useApp } from "@/components/features/app-shell";
 import { DocumentList } from "@/components/features/document-list";
 import { EmptyState } from "@/components/features/empty-state";
+import { ModelNames } from "@/components/features/model-names";
 import {
   dismissFolderImportDialog,
   FolderImportDialog,
@@ -113,7 +114,7 @@ export default function SourceDetailPage() {
       )}
     >
       <div className="flex shrink-0 flex-wrap items-start justify-between gap-4 border-b px-4 py-5 md:px-6">
-        <div className="min-w-0">
+        <div className="min-w-0 max-w-full">
           <Link
             href="/knowledge"
             className="mb-2 inline-flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
@@ -134,6 +135,7 @@ export default function SourceDetailPage() {
                 })}
                 {source.description ? ` · ${source.description}` : ""}
               </p>
+              <ModelNames extraction={source.extraction_models} embedding={source.embedding_models} stacked wrap className="mt-1" />
               <SourceIdCopy
                 sourceId={source.id}
                 className="mt-3 w-fit max-w-full sm:min-w-80"

@@ -42,6 +42,8 @@ class SourceOut(BaseModel):
     document_count: int
     chunk_count: int
     event_count: int
+    extraction_models: list[str] = Field(default_factory=list)
+    embedding_models: list[str] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
     deletion_job: JobOut | None = None

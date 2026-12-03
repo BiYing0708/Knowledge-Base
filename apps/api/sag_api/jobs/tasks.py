@@ -55,7 +55,11 @@ from sag_api.jobs.octx_tasks import (
 from sag_api.jobs.scheduling import SOURCE_BUSY, SOURCE_MAINTENANCE
 from sag_api.parsing import ParsePaused, prepare_document
 from sag_api.sag import EngineManager
-from sag_api.sag.document_identity import document_processing_identity, processing_identity_restart_reason
+from sag_api.sag.document_identity import (
+    configured_extraction_model,
+    document_processing_identity,
+    processing_identity_restart_reason,
+)
 from sag_api.sag.document_vector_identity import refresh_source_vector_identity
 from sag_api.sag.dto import extraction_display_percent
 from sag_api.sag.octx_vector_protocol import configured_embedding_identity
@@ -664,6 +668,7 @@ async def _process_document_unlocked(
                             "process_request": candidate.model_dump(mode="json"),
                             "processing_identity": identity,
                             "control_revision": control_revision,
+                            "extraction_model": configured_extraction_model(runtime_settings),
                             "vector_identity": configured_embedding_identity(runtime_settings),
                         }
                     )

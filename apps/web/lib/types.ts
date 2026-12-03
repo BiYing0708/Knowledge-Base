@@ -70,6 +70,8 @@ export interface Source {
   source_type: SourceType;
   connector_kind: string;
   status: SourceStatus;
+  extraction_models?: string[];
+  embedding_models?: string[];
   deletion_job?: BackgroundJob | null;
   document_count: number;
   chunk_count: number;
@@ -106,6 +108,8 @@ export interface Doc {
   status: DocumentStatus;
   /** A complete published version remains readable during candidate processing. */
   has_publication: boolean;
+  extraction_model?: { provider?: string | null; model: string } | null;
+  embedding_model?: { provider?: string | null; model: string; dimensions?: number | null } | null;
   deletion_job?: BackgroundJob | null;
   chunk_count: number;
   event_count: number;

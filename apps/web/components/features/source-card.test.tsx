@@ -19,6 +19,8 @@ const source: Source = {
   document_count: 2,
   chunk_count: 2,
   event_count: 4,
+  extraction_models: ["extract-a", "extract-b"],
+  embedding_models: ["embed-b"],
   created_at: "2026-07-27T12:00:00Z",
   updated_at: "2026-07-27T12:00:00Z",
 };
@@ -43,6 +45,8 @@ describe("source card", () => {
     const copyButton = html.indexOf('aria-label="复制信源 ID"');
 
     expect(html).toContain("信源 ID");
+    expect(html).toContain(">抽取模型：extract-a、extract-b</div>");
+    expect(html).toContain(">嵌入模型：embed-b</div>");
     expect(html).toContain(
       'title="3fe9533639544615bc732d8d7a8f648e"',
     );

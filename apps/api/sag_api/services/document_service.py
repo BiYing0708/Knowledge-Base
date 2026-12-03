@@ -786,6 +786,7 @@ async def publish_document_result(
             processing_stage="ready",
             sag_source_id=result.source_id,
             published_operation_id=result.operation_id,
+            extraction_model=(job.payload or {}).get("extraction_model"),
             chunk_count=chunks.chunk_count,
             event_count=events.event_count,
             processed_chunks=chunks.chunk_count,
