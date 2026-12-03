@@ -63,6 +63,7 @@ from sag_api.sag.document_identity import (
 from sag_api.sag.document_vector_identity import refresh_source_vector_identity
 from sag_api.sag.dto import extraction_display_percent
 from sag_api.sag.octx_vector_protocol import configured_embedding_identity
+from sag_api.services.embedding_reset import run_reset
 from sag_api.services.source_operation_service import (
     acquire_operation_lease,
     acquire_source_exclusive_lease,
@@ -1102,6 +1103,7 @@ async def index_universe(session: AsyncSession, job: Job, *, engine_manager: Eng
 
 
 TASK_HANDLERS: dict[JobType, TaskHandler] = {
+    JobType.RESET_EMBEDDINGS: run_reset,
     JobType.PROCESS_DOCUMENT: process_document,
     JobType.DELETE_DOCUMENT: delete_document_task,
     JobType.DELETE_SOURCE: delete_source_task,

@@ -20,6 +20,9 @@ import type {
   ChatbotConfigPatch,
   DshIntegrationDescriptor,
   Doc,
+  EmbeddingResetDraft,
+  EmbeddingResetJob,
+  EmbeddingResetPreview,
   MessagePage,
   ModelConfig,
   ModelConfigPatch,
@@ -771,6 +774,16 @@ export const api = {
       "/api/v1/system/model-config/embedding/test",
       { method: "POST", body: JSON.stringify(b ?? {}) },
     ),
+  previewEmbeddingReset: (target: EmbeddingResetDraft) =>
+    request<EmbeddingResetPreview>("/api/v1/system/model-config/embedding/reset/preview", {
+      method: "POST", body: JSON.stringify({ target }), timeoutMs: null,
+    }),
+  startEmbeddingReset: (target: EmbeddingResetDraft, confirmationToken: string) =>
+    request<EmbeddingResetJob>("/api/v1/system/model-config/embedding/reset", {
+      method: "POST", body: JSON.stringify({ target, confirmation_token: confirmationToken }),
+    }),
+  getEmbeddingReset: (signal?: AbortSignal) =>
+    request<EmbeddingResetJob | null>("/api/v1/system/model-config/embedding/reset", { signal }),
   testJevModelConfig: (b: ModelConfigPatch, signal?: AbortSignal) =>
     request<{ ok: boolean; message: string }>(
       "/api/v1/system/model-config/jev/test",
