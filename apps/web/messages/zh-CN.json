@@ -293,6 +293,11 @@
     "saving": "保存中…",
     "saveChanges": "保存修改"
   },
+  "ModelNames": {
+    "separator": "、",
+    "extraction": "抽取模型：{names}",
+    "embedding": "嵌入模型：{names}"
+  },
   "SourceCard": {
     "deleteSubmitted": "删除请求已提交",
     "deleting": "正在删除…",

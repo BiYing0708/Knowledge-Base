@@ -293,6 +293,11 @@
     "saving": "Saving…",
     "saveChanges": "Save changes"
   },
+  "ModelNames": {
+    "separator": ", ",
+    "extraction": "Extraction model: {names}",
+    "embedding": "Embedding model: {names}"
+  },
   "SourceCard": {
     "deleteSubmitted": "Deletion request submitted",
     "deleting": "Deleting…",

@@ -11,6 +11,7 @@ import { relativeTime } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EditSourceDialog } from "@/components/features/edit-source-dialog";
+import { ModelNames } from "@/components/features/model-names";
 import { useOctxExports } from "@/components/features/octx-export-provider";
 import { useApp } from "@/components/features/app-shell";
 import { SourceIdCopy } from "@/components/features/source-id-copy";
@@ -58,6 +59,7 @@ export function SourceCard({ source, onChanged }: { source: Source; onChanged?: 
         <p className="mb-3 mt-1.5 line-clamp-2 min-h-[2.5rem] text-sm text-muted-foreground">
           {source.description || t("noDescription")}
         </p>
+        <ModelNames extraction={source.extraction_models} embedding={source.embedding_models} stacked className="mb-3" />
         <SourceIdCopy
           sourceId={source.id}
           className="pointer-events-auto mb-3"

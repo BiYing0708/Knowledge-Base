@@ -12,7 +12,7 @@ from sag_api.core.deps import (
     get_engine_manager,
     get_job_queue,
 )
-from sag_api.db.models import Job, Source, User
+from sag_api.db.models import Document, Job, Source, User
 from sag_api.enums import JobType
 from sag_api.jobs import JobQueue
 from sag_api.mcp.server import MCP_TOOL_DETAILS, MCP_TOOL_NAMES
@@ -32,13 +32,31 @@ router = APIRouter(prefix="/sources", tags=["sources"])
 
 
 async def _source_outputs(session: AsyncSession, sources: list[Source]) -> list[SourceOut]:
-    """Management keeps hidden sources with their persisted manual-recovery action."""
+    if not sources:
+        return []
+    source_ids = [source.id for source in sources]
     jobs = await session.scalars(select(Job).where(
-        Job.type == JobType.DELETE_SOURCE, Job.source_id.in_([source.id for source in sources]),
+        Job.type == JobType.DELETE_SOURCE, Job.source_id.in_(source_ids),
     ).order_by(Job.created_at, Job.id))
     by_source = {job.source_id: job for job in jobs}
+    models = await session.execute(
+        select(
+            Document.source_id,
+            Document.extraction_model["model"].as_string(),
+            Document.vector_identity["model"].as_string(),
+        ).where(Document.source_id.in_(source_ids), Document.has_publication).distinct()
+    )
+    extraction_models = {source_id: set() for source_id in source_ids}
+    embedding_models = {source_id: set() for source_id in source_ids}
+    for source_id, extraction, embedding in models:
+        if extraction:
+            extraction_models[source_id].add(extraction)
+        if embedding:
+            embedding_models[source_id].add(embedding)
     return [SourceOut.model_validate(source).model_copy(update={
         "deletion_job": JobOut.model_validate(by_source[source.id]) if source.id in by_source else None,
+        "extraction_models": sorted(extraction_models[source.id]),
+        "embedding_models": sorted(embedding_models[source.id]),
     }) for source in sources]
 
 
@@ -84,7 +102,8 @@ async def update_(
     session: AsyncSession = Depends(get_session),
     job_queue: JobQueue = Depends(get_job_queue),
 ) -> SourceOut:
-    return SourceOut.model_validate(await update_source(session, source_id, body, job_queue=job_queue))
+    source = await update_source(session, source_id, body, job_queue=job_queue)
+    return (await _source_outputs(session, [source]))[0]
 
 
 @router.delete("/{source_id}", response_model=JobOut, status_code=202)

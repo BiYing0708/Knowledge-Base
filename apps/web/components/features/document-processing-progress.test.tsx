@@ -45,6 +45,14 @@ function list(doc: Doc, variant: "normal" | "compact" = "normal", locale: "zh-CN
 }
 
 describe("document processing in existing list layouts", () => {
+  it.each(["normal", "compact"] as const)("shows only recorded model names in %s rows", (variant) => {
+    const partial = { ...base, has_publication: true, embedding_model: { model: "embed-small" } };
+    expect(list(partial, variant).querySelector('[title="嵌入模型：embed-small"]')).not.toBeNull();
+    expect(list(base, variant).textContent).not.toMatch(/抽取模型|嵌入模型/);
+    const complete = { ...partial, extraction_model: { model: "extract-small" } };
+    expect(list(complete, variant, "en-US").textContent).toContain("Extraction model: extract-small · Embedding model: embed-small");
+  });
+
   it.each(["normal", "compact"] as const)("shows real chunk counts without an overall percentage in %s rows", (variant) => {
     const view = list(base, variant);
     expect(view.textContent).toContain("已处理 8 / 20 个分块");
