@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, TypedDict
 
@@ -24,6 +24,7 @@ from sag_api.services.outline_service import build_outline, render_outline_text
 from sag_api.services.retrieval_service import get_published_chunk, grep_published_chunks, retrieve_relevant_sections
 
 if TYPE_CHECKING:
+    from sag_api.core.config import Settings
     from sag_api.db.models import Document, Source
     from sag_api.sag import EngineManager
 
@@ -95,6 +96,7 @@ ChunkId = Annotated[
     str,
     Field(description="来自 search、outline 或 grep 结果的分块 ID。"),
 ]
+VectorRead = Callable[[], contextlib.AbstractAsyncContextManager[None]]
 
 
 @dataclass(frozen=True)
@@ -103,6 +105,7 @@ class MCPScope:
 
     engine_manager: EngineManager
     sources: tuple[Source, ...]
+    vector_read: VectorRead = contextlib.nullcontext
 
 
 _scope: contextvars.ContextVar[MCPScope | None] = contextvars.ContextVar("sag_mcp_scope", default=None)
@@ -116,13 +119,16 @@ def _require_scope() -> MCPScope:
 
 
 @contextlib.contextmanager
-def use_scope(engine_manager: EngineManager, sources: Source | Iterable[Source]):
+def use_scope(
+    engine_manager: EngineManager, sources: Source | Iterable[Source], *,
+    vector_read: VectorRead = contextlib.nullcontext,
+):
     """在上下文内绑定一个信源或一组信源。"""
     if hasattr(sources, "sag_source_config_id"):
         selected = (sources,)
     else:
         selected = tuple(sources)
-    token = _scope.set(MCPScope(engine_manager=engine_manager, sources=selected))
+    token = _scope.set(MCPScope(engine_manager=engine_manager, sources=selected, vector_read=vector_read))
     try:
         yield
     finally:
@@ -220,12 +226,13 @@ def build_source_mcp(
         normalized = (query or "").strip()
         if not normalized:
             return "（空查询）"
-        outcome = await retrieve_relevant_sections(
-            scope.engine_manager,
-            selected,
-            normalized,
-            top_k=max(1, min(top_k, 50)),
-        )
+        async with scope.vector_read():
+            outcome = await retrieve_relevant_sections(
+                scope.engine_manager,
+                selected,
+                normalized,
+                top_k=max(1, min(top_k, 50)),
+            )
         text = _sections_to_text(outcome.sections, selected)
         if outcome.stats.get("requested_strategy") == "multi_jev" and outcome.stats.get("fallback_used"):
             text = "（JEV 精排未完成，本次返回粗排结果）\n" + text
@@ -468,6 +475,41 @@ def get_source_mcp() -> FastMCP:
     return _singleton
 
 
+def _stdio_vector_reader(engine_manager: EngineManager, deployment: Settings) -> VectorRead:
+    from sag_api.core.config import settings
+    from sag_api.core.db import SessionLocal
+    from sag_api.db.base import new_id
+    from sag_api.sag.engine_manager import _EngineLifecycleGate
+    from sag_api.services.settings_service import apply_overrides, load_overrides
+    from sag_api.services.source_operation_service import acquire_operation_lease
+
+    gate = _EngineLifecycleGate()
+
+    @contextlib.asynccontextmanager
+    async def read():
+        while True:
+            async with gate.read():
+                generation = engine_manager.settings.active_vector_generation
+                key = f"index-reader:{generation or 'default'}:{new_id()}"
+                async with acquire_operation_lease(SessionLocal, [key], owner="mcp-stdio"):
+                    # Register first so a concurrent publication cannot retire the index we are about to query.
+                    async with SessionLocal() as session:
+                        overrides = await load_overrides(session)
+                    if overrides.get("active_vector_generation", deployment.active_vector_generation) == generation:
+                        yield
+                        return
+            async with gate.write():
+                if engine_manager.settings.active_vector_generation == generation:
+                    refreshed = deployment.model_copy(update={"data_dir": engine_manager.settings.data_dir}, deep=True)
+                    apply_overrides(refreshed, overrides)
+                    await engine_manager.apply_settings(refreshed, reset_engines=True)
+                    # Scoped chatbot query adapters take their stock model from the process settings singleton.
+                    apply_overrides(settings, overrides)
+            # Re-register the new generation and recheck after waiting for in-flight readers.
+
+    return read
+
+
 async def serve_stdio(source_id: str | None = None) -> None:
     """运行 stdio server；未提供 source_id 时开放全部信源。"""
     from sqlalchemy import select
@@ -479,9 +521,14 @@ async def serve_stdio(source_id: str | None = None) -> None:
     from sag_api.sag import EngineManager
     from sag_api.services.chatbot_service import SettingsView
     from sag_api.services.settings_service import apply_startup_overrides
+    from sag_api.upgrades.active_engine import ActiveEngineStore
+    from sag_api.upgrades.types import StorageLayout
 
+    deployment = settings.model_copy(deep=True)
+    layout = StorageLayout.from_settings(deployment)
+    active = ActiveEngineStore(layout.upgrades / "active-engine.json").resolve(layout.engine)
     await apply_startup_overrides(SessionLocal)
-    engine_manager = EngineManager(settings)
+    engine_manager = EngineManager(settings.model_copy(update={"data_dir": str(active)}))
     async with SessionLocal() as session:
         statement = select(Source).order_by(Source.created_at, Source.id)
         if source_id:
@@ -493,7 +540,7 @@ async def serve_stdio(source_id: str | None = None) -> None:
     mcp = get_source_mcp()
     policy = install_litellm_policy(SettingsView(settings))
     try:
-        with use_scope(engine_manager, sources):
+        with use_scope(engine_manager, sources, vector_read=_stdio_vector_reader(engine_manager, deployment)):
             await mcp.run_stdio_async()
     finally:
         try:

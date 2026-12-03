@@ -224,7 +224,7 @@ export function DocumentList({
                       </>
                     )}
                   </div>
-                  <ModelNames extraction={document.extraction_model?.model} embedding={document.embedding_model?.model} className="mt-0.5" />
+                  <ModelNames extraction={document.extraction_model?.model} embedding={document.embedding_model} className="mt-0.5" />
                   {parser && (
                     <div
                       className="mt-0.5 truncate text-[11px] text-muted-foreground"
@@ -307,7 +307,7 @@ export function DocumentList({
                   </>
                 )}
               </div>
-              <ModelNames extraction={document.extraction_model?.model} embedding={document.embedding_model?.model} className="mt-0.5" />
+              <ModelNames extraction={document.extraction_model?.model} embedding={document.embedding_model} className="mt-0.5" />
               {parser && (
                 <div
                   className="mt-0.5 truncate text-xs text-muted-foreground"

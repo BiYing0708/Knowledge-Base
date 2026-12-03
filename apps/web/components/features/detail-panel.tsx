@@ -701,7 +701,7 @@ export function DocumentDetailContent({
             <span>·</span>
             <span>{relativeTime(doc.created_at, timezone, locale)}</span>
           </div>
-          <ModelNames extraction={doc.extraction_model?.model} embedding={doc.embedding_model?.model} wrap />
+          <ModelNames extraction={doc.extraction_model?.model} embedding={doc.embedding_model} wrap />
           <DocumentProcessingProgress document={doc} detail compact={compact} />
           {error && <p className="text-xs text-destructive" role="status">{error}</p>}
           {doc.error && (

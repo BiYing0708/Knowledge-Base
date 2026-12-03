@@ -18,7 +18,7 @@ from sag_api.jobs import JobQueue
 from sag_api.mcp.server import MCP_TOOL_DETAILS, MCP_TOOL_NAMES
 from sag_api.sag import EngineManager
 from sag_api.schemas.job import JobOut
-from sag_api.schemas.source import ConnectorOut, SourceCreate, SourceOut, SourceUpdate
+from sag_api.schemas.source import ConnectorOut, SourceCreate, SourceEmbeddingOut, SourceOut, SourceUpdate
 from sag_api.services.source_service import (
     create_source,
     delete_source,
@@ -44,19 +44,26 @@ async def _source_outputs(session: AsyncSession, sources: list[Source]) -> list[
             Document.source_id,
             Document.extraction_model["model"].as_string(),
             Document.vector_identity["model"].as_string(),
+            Document.vector_identity["dimensions"].as_integer(),
         ).where(Document.source_id.in_(source_ids), Document.has_publication).distinct()
     )
     extraction_models = {source_id: set() for source_id in source_ids}
-    embedding_models = {source_id: set() for source_id in source_ids}
-    for source_id, extraction, embedding in models:
+    embedding_models: dict[str, set[tuple[str, int | None]]] = {source_id: set() for source_id in source_ids}
+    for source_id, extraction, embedding, dimensions in models:
         if extraction:
             extraction_models[source_id].add(extraction)
         if embedding:
-            embedding_models[source_id].add(embedding)
+            dims = dimensions if type(dimensions) is int and dimensions > 0 else None
+            embedding_models[source_id].add((embedding, dims))
     return [SourceOut.model_validate(source).model_copy(update={
         "deletion_job": JobOut.model_validate(by_source[source.id]) if source.id in by_source else None,
         "extraction_models": sorted(extraction_models[source.id]),
-        "embedding_models": sorted(embedding_models[source.id]),
+        "embedding_models": [
+            SourceEmbeddingOut(model=model, dimensions=dimensions)
+            for model, dimensions in sorted(
+                embedding_models[source.id], key=lambda item: (item[0], item[1] is not None, item[1] or 0),
+            )
+        ],
     }) for source in sources]
 
 

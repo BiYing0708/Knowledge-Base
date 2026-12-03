@@ -957,20 +957,25 @@ async def published_document(tmp_path, monkeypatch):
 async def test_source_model_summary_uses_published_documents(published_document):
     from sag_api.api.v1 import sources
     from sag_api.schemas.document import DocumentOut
+    from sag_api.schemas.source import SourceEmbeddingOut
 
     source_id, document_id, *_ = published_document
     async with SessionLocal() as session:
         doc = DocumentOut.model_validate(await session.get(Document, document_id))
         assert (doc.extraction_model.model, doc.embedding_model.model) == ("published-extractor", "published-embedding")
-        for input_id, model in (("other-input", "other-extractor"), (None, "unpublished")):
+        for input_id, model, dims in (("other-input", "other-extractor", 2048), (None, "unpublished", 1024)):
             session.add(Document(
                 source_id=source_id, filename="other.md", storage_path="other.md", sag_source_id=input_id,
-                extraction_model={"model": model}, vector_identity={"model": "published-embedding"},
+                extraction_model={"model": model},
+                vector_identity={"model": "published-embedding", "dimensions": dims},
             ))
         await session.flush()
         summary = await sources.get_(source_id, session=session)
         assert summary.extraction_models == ["other-extractor", "published-extractor"]
-        assert summary.embedding_models == ["published-embedding"]
+        assert summary.embedding_models == [
+            SourceEmbeddingOut(model="published-embedding", dimensions=None),
+            SourceEmbeddingOut(model="published-embedding", dimensions=2048),
+        ]
 
 
 @pytest.mark.asyncio

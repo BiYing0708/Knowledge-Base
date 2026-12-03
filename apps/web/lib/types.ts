@@ -71,7 +71,7 @@ export interface Source {
   connector_kind: string;
   status: SourceStatus;
   extraction_models?: string[];
-  embedding_models?: string[];
+  embedding_models?: { model: string; dimensions?: number | null }[];
   deletion_job?: BackgroundJob | null;
   document_count: number;
   chunk_count: number;
@@ -250,6 +250,44 @@ export interface ChatbotConfig {
 export interface ChatbotConfigPatch {
   llm?: Partial<Pick<ChatbotConnection, "enabled" | "provider" | "base_url" | "model" | "responses_provider" | "responses_endpoint" | "responses_api_version" | "responses_send_temperature">> & { api_key?: string };
   embedding?: Partial<Pick<ChatbotConnection, "enabled" | "base_url">> & { api_key?: string };
+}
+
+export type EmbeddingResetDraft = Pick<ModelConfigPatch,
+  "embedding_model" | "embedding_base_url" | "embedding_api_key" | "embedding_dimensions">;
+
+interface EmbeddingResetIdentity {
+  model: string;
+  provider: string | null;
+  dimensions: number;
+}
+
+export interface EmbeddingResetPreview {
+  confirmation_token: string;
+  target: EmbeddingResetIdentity;
+  source_count: number;
+  document_count: number;
+  distribution: {
+    model: string | null;
+    provider: string | null;
+    dimensions: number | null;
+    document_count: number;
+  }[];
+}
+
+export interface EmbeddingResetJob {
+  id: string;
+  status: "queued" | "running" | "paused" | "failed" | "succeeded";
+  stage: string;
+  failed_stage?: string | null;
+  progress: number;
+  source_count: number;
+  document_count: number;
+  completed_sources: number;
+  completed_vectors: number;
+  total_vectors: number;
+  current_source: string | null;
+  target: EmbeddingResetIdentity;
+  error: string | null;
 }
 
 export interface ModelConfig {

@@ -2,18 +2,28 @@ import { useTranslations } from "next-intl";
 
 import { cn } from "@/lib/utils";
 
+type EmbeddingModelItem = string | { model: string; dimensions?: number | null };
+
 export function ModelNames({ extraction, embedding, stacked, wrap, className }: {
-  extraction?: string | string[];
-  embedding?: string | string[];
+  extraction?: string | string[] | null;
+  embedding?: EmbeddingModelItem | EmbeddingModelItem[] | null;
   stacked?: boolean;
   wrap?: boolean;
   className?: string;
 }) {
   const t = useTranslations("ModelNames");
-  const names = (value?: string | string[]) =>
-    Array.isArray(value) ? value.join(t("separator")) : value;
-  const extractionNames = names(extraction);
-  const embeddingNames = names(embedding);
+  const formatEmbedding = (item: EmbeddingModelItem) => {
+    if (typeof item === "string") return item;
+    if (!item.model) return "";
+    return item.dimensions
+      ? t("withDimensions", { model: item.model, dimensions: item.dimensions })
+      : item.model;
+  };
+  const extractionNames = Array.isArray(extraction)
+    ? extraction.filter(Boolean).join(t("separator"))
+    : extraction || "";
+  const embeddingItems = embedding == null ? [] : Array.isArray(embedding) ? embedding : [embedding];
+  const embeddingNames = embeddingItems.map(formatEmbedding).filter(Boolean).join(t("separator"));
   const labels = [
     extractionNames && t("extraction", { names: extractionNames }),
     embeddingNames && t("embedding", { names: embeddingNames }),
