@@ -238,3 +238,130 @@ def test_search_request_accepts_query_or_image_attachment():
         SearchRequest(query="   ")
     with pytest.raises(PydanticValidationError):
         GlobalSearchRequest(query="")
+
+
+@pytest.mark.asyncio
+async def test_image_vectors_isolate_candidate_generation_and_dimensions(tmp_path: Path):
+    from uuid import uuid4
+
+    data_dir = str(tmp_path / "engine")
+    upload_dir = tmp_path / "uploads"
+    assets_dir = "book.pdf.parsed.mineru-v1.assets"
+    target_img = upload_dir / "src-1" / assets_dir / "images" / "page_2_image_8.png"
+    target_img.parent.mkdir(parents=True, exist_ok=True)
+    target_img.write_bytes(_make_png(300, 200))
+    markdown = f"## 坐标系\n\n![]({assets_dir}/images/page_2_image_8.png)\n图1-1 姿态角\n"
+
+    old_adapter = _FakeMultimodalAdapter({"姿态角": [1.0, 0.0, 0.0, 0.0]})
+    new_adapter = _FakeMultimodalAdapter({"姿态角": [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]})
+    new_generation = uuid4().hex
+
+    assert (
+        await index_document_images(
+            data_dir=data_dir,
+            upload_dir=str(upload_dir),
+            source_id="src-1",
+            document_id="doc-1",
+            markdown=markdown,
+            adapter=old_adapter,
+            publication_id="pub-1",
+            generation=None,
+        )
+        == 1
+    )
+    assert (
+        await index_document_images(
+            data_dir=data_dir,
+            upload_dir=str(upload_dir),
+            source_id="src-1",
+            document_id="doc-1",
+            markdown=markdown,
+            adapter=new_adapter,
+            publication_id="pub-1",
+            generation=new_generation,
+        )
+        == 1
+    )
+
+    old_hits = await search_images(data_dir, [1.0, 0.0, 0.0, 0.0], generation=None, top_k=3)
+    new_hits = await search_images(data_dir, [0.0, 1.0, 0.0, 0.0, 0.0, 0.0], generation=new_generation, top_k=3)
+    assert len(old_hits) == 1 and old_hits[0].image_url.endswith("?publication=pub-1")
+    assert len(new_hits) == 1 and new_hits[0].image_url.endswith("?publication=pub-1")
+    assert new_hits[0].score > 0.99
+
+
+@pytest.mark.asyncio
+async def test_embedding_reset_rebuilds_images_into_candidate_generation(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from sag_api.db.base import Base
+    from sag_api.db.models import Document, Source
+    from sag_api.enums import DocumentStatus
+    from sag_api.sag import image_vectors
+    from sag_api.services.embedding_reset import _rebuild_source_images
+
+    db = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'reset_img.db'}")
+    async with db.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    sessions = async_sessionmaker(db, expire_on_commit=False)
+
+    data_dir = str(tmp_path / "engine")
+    upload_dir = tmp_path / "uploads"
+    assets_dir = "book.pdf.parsed.mineru-v1.assets"
+    img = upload_dir / "src-1" / assets_dir / "images" / "page_2_image_8.png"
+    img.parent.mkdir(parents=True, exist_ok=True)
+    img.write_bytes(_make_png(300, 200))
+    markdown = f"## 坐标系\n\n![]({assets_dir}/images/page_2_image_8.png)\n图1-1 姿态角\n"
+
+    fake_adapter = _FakeMultimodalAdapter({"姿态角": [1.0, 0.0, 0.0, 0.0]})
+    monkeypatch.setattr(image_vectors, "build_multimodal_embedding_adapter", lambda _s: fake_adapter)
+
+    try:
+        async with sessions() as session:
+            source = Source(id="src-1", name="导弹", sag_source_config_id="cfg-1")
+            session.add(source)
+            await session.flush()
+            session.add(
+                Document(
+                    id="doc-1",
+                    source_id="src-1",
+                    sag_source_id="pub-1",
+                    status=DocumentStatus.READY,
+                    filename="book.pdf",
+                    storage_path="book.pdf",
+                )
+            )
+            await session.commit()
+
+            generation = uuid4().hex
+            vl_target = Settings(
+                _env_file=None,
+                data_dir=data_dir,
+                upload_dir=str(upload_dir),
+                embedding_model="qwen3-vl-embedding",
+                embedding_base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+                embedding_api_key="sk-test",
+                embedding_dimensions=4,
+            )
+            text_target = Settings(
+                _env_file=None,
+                data_dir=data_dir,
+                upload_dir=str(upload_dir),
+                embedding_model="Qwen/Qwen3-Embedding-4B",
+                embedding_dimensions=4,
+            )
+            manager = SimpleNamespace(get_document_markdown=AsyncMock(return_value=markdown))
+
+            assert await _rebuild_source_images(session, manager, source, text_target, generation) == 0
+            assert await _rebuild_source_images(session, manager, source, vl_target, generation) == 1
+
+            hits = await search_images(data_dir, [1.0, 0.0, 0.0, 0.0], source_ids=["src-1"], generation=generation)
+            assert len(hits) == 1
+            assert hits[0].image_url.endswith("?publication=pub-1")
+            assert await search_images(data_dir, [1.0, 0.0, 0.0, 0.0], source_ids=["src-1"], generation=None) == []
+    finally:
+        await db.dispose()

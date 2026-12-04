@@ -357,6 +357,7 @@ class SearchContextTool(Tool):
                         img_vector,
                         source_ids=[source.id for source in ctx.sources],
                         top_k=DEFAULT_IMAGE_TOP_K,
+                        generation=getattr(runtime_settings, "active_vector_generation", None),
                     )
         except Exception:  # noqa: BLE001 - 旁路图片召回失败不阻断文本检索
             log.warning("Agent 旁路图片检索失败，已忽略", exc_info=True)

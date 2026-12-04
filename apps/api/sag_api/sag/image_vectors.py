@@ -257,7 +257,11 @@ def extract_document_images(
     return candidates
 
 
-def _lancedb_dir(data_dir: str) -> Path:
+def _lancedb_dir(data_dir: str, generation: str | None = None) -> Path:
+    if generation:
+        from sag_api.sag.vector_generation import generation_name
+
+        return Path(data_dir) / "vector-generations" / generation_name(generation)
     return Path(data_dir) / "lancedb"
 
 
@@ -265,10 +269,10 @@ def _sql_literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def _open_lancedb(data_dir: str):
+def _open_lancedb(data_dir: str, generation: str | None = None):
     import lancedb
 
-    db_path = _lancedb_dir(data_dir)
+    db_path = _lancedb_dir(data_dir, generation)
     db_path.mkdir(parents=True, exist_ok=True)
     return lancedb.connect(str(db_path))
 
@@ -298,39 +302,45 @@ def _image_table_schema(dimensions: int):
     )
 
 
-def _delete_rows_sync(data_dir: str, predicate: str) -> None:
-    db_path = _lancedb_dir(data_dir)
+def _delete_rows_sync(data_dir: str, predicate: str, generation: str | None = None) -> None:
+    db_path = _lancedb_dir(data_dir, generation)
     if not db_path.exists():
         return
-    db = _open_lancedb(data_dir)
+    db = _open_lancedb(data_dir, generation)
     if IMAGE_TABLE_NAME not in _table_names(db):
         return
     table = db.open_table(IMAGE_TABLE_NAME)
     table.delete(predicate)
 
 
-def delete_by_document(data_dir: str, document_id: str) -> None:
+def delete_by_document(data_dir: str, document_id: str, *, generation: str | None = None) -> None:
     """删除某文档对应的全部图片向量（用于删除文档或重处理前清理）。"""
     if not document_id:
         return
     try:
-        _delete_rows_sync(data_dir, f"document_id = {_sql_literal(document_id)}")
+        _delete_rows_sync(data_dir, f"document_id = {_sql_literal(document_id)}", generation)
     except Exception:  # noqa: BLE001 - 旁路索引清理不应阻断主流程
         log.warning("清理文档图片向量失败 doc=%s", document_id, exc_info=True)
 
 
-def delete_by_source(data_dir: str, source_id: str) -> None:
+def delete_by_source(data_dir: str, source_id: str, *, generation: str | None = None) -> None:
     """删除某信源对应的全部图片向量（用于删除信源清理）。"""
     if not source_id:
         return
     try:
-        _delete_rows_sync(data_dir, f"source_id = {_sql_literal(source_id)}")
+        _delete_rows_sync(data_dir, f"source_id = {_sql_literal(source_id)}", generation)
     except Exception:  # noqa: BLE001 - 旁路索引清理不应阻断主流程
         log.warning("清理信源图片向量失败 source=%s", source_id, exc_info=True)
 
 
-def _upsert_rows_sync(data_dir: str, document_id: str, rows: list[dict[str, Any]], dimensions: int) -> None:
-    db = _open_lancedb(data_dir)
+def _upsert_rows_sync(
+    data_dir: str,
+    document_id: str,
+    rows: list[dict[str, Any]],
+    dimensions: int,
+    generation: str | None = None,
+) -> None:
+    db = _open_lancedb(data_dir, generation)
     if IMAGE_TABLE_NAME not in _table_names(db):
         table = db.create_table(IMAGE_TABLE_NAME, schema=_image_table_schema(dimensions))
     else:
@@ -346,11 +356,12 @@ def _search_rows_sync(
     *,
     source_ids: list[str] | None = None,
     top_k: int = DEFAULT_IMAGE_TOP_K,
+    generation: str | None = None,
 ) -> list[ImageSearchHit]:
-    db_path = _lancedb_dir(data_dir)
+    db_path = _lancedb_dir(data_dir, generation)
     if not db_path.exists() or top_k < 1:
         return []
-    db = _open_lancedb(data_dir)
+    db = _open_lancedb(data_dir, generation)
     if IMAGE_TABLE_NAME not in _table_names(db):
         return []
     table = db.open_table(IMAGE_TABLE_NAME)
@@ -411,6 +422,7 @@ async def index_document_images(
     markdown: str,
     adapter: Any,
     publication_id: str | None = None,
+    generation: str | None = None,
     batch_size: int = _EMBED_BATCH_SIZE,
 ) -> int:
     """为单篇文档提取并写入图片向量；先清旧数据再写新数据（幂等）。"""
@@ -422,7 +434,7 @@ async def index_document_images(
         publication_id=publication_id,
     )
     if not candidates:
-        await asyncio.to_thread(delete_by_document, data_dir, document_id)
+        await asyncio.to_thread(delete_by_document, data_dir, document_id, generation=generation)
         return 0
 
     rows: list[dict[str, Any]] = []
@@ -454,7 +466,7 @@ async def index_document_images(
                 }
             )
     if dimensions is not None:
-        await asyncio.to_thread(_upsert_rows_sync, data_dir, document_id, rows, dimensions)
+        await asyncio.to_thread(_upsert_rows_sync, data_dir, document_id, rows, dimensions, generation)
     log.info("文档图片向量入库完成 doc=%s source=%s count=%d", document_id, source_id, len(rows))
     return len(rows)
 
@@ -466,20 +478,26 @@ async def index_document_images_if_enabled(
     document_id: str,
     markdown: str,
     publication_id: str | None = None,
+    data_dir: str | None = None,
+    generation: str | None = None,
 ) -> int:
     """按模型兼容开关决定是否执行图片向量化；非 qwen3-vl-embedding 直接跳过。"""
     adapter = build_multimodal_embedding_adapter(settings)
     if adapter is None:
         return 0
+    resolved_generation = (
+        generation if generation is not None else getattr(settings, "active_vector_generation", None)
+    )
     try:
         return await index_document_images(
-            data_dir=settings.data_dir,
+            data_dir=data_dir or settings.data_dir,
             upload_dir=settings.upload_dir,
             source_id=source_id,
             document_id=document_id,
             markdown=markdown,
             adapter=adapter,
             publication_id=publication_id,
+            generation=resolved_generation,
         )
     finally:
         await adapter.close()
@@ -514,6 +532,7 @@ async def search_images(
     *,
     source_ids: list[str] | None = None,
     top_k: int = DEFAULT_IMAGE_TOP_K,
+    generation: str | None = None,
 ) -> list[ImageSearchHit]:
     """独立图片召回通道（不与文本分块混排），默认返回 Top 3 最相关图片。"""
     return await asyncio.to_thread(
@@ -522,4 +541,5 @@ async def search_images(
         query_vector,
         source_ids=source_ids,
         top_k=top_k,
+        generation=generation,
     )

@@ -209,6 +209,7 @@ async def _recall_images(
             query_vector,
             source_ids=[source.id for source in sources],
             top_k=top_k,
+            generation=getattr(configuration, "active_vector_generation", None),
         )
     except Exception:  # noqa: BLE001
         if image_file is not None:
