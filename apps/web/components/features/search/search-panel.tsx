@@ -6,6 +6,7 @@ import { useTranslations } from "next-intl";
 import {
   Clock,
   History,
+  ImagePlus,
   Library,
   List,
   Search as SearchIcon,
@@ -15,6 +16,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { api } from "@/lib/api";
 import {
   getSearchStrategy,
   getSearchStrategiesDisabled,
@@ -41,6 +43,7 @@ import {
   ActivityTimeline,
   ResultList,
   SearchHistoryList,
+  SearchImageStrip,
   SearchScanning,
   SearchSummaryCard,
   sectionCitation,
@@ -126,12 +129,15 @@ export function SearchPanel({
   const { open } = useDetailPanel();
   const [mentionOpen, setMentionOpen] = React.useState(false);
   const [mentionIndex, setMentionIndex] = React.useState(0);
+  const [uploadingImage, setUploadingImage] = React.useState(false);
   const [view, setView] = React.useState<"list" | "graph">("graph");
   const [resultSort, setResultSort] = React.useState<SearchResultSort>("relevance");
   const [compact, setCompact] = React.useState(false);
   const rootRef = React.useRef<HTMLDivElement>(null);
   const inputRef = React.useRef<HTMLInputElement>(null);
+  const imageInputRef = React.useRef<HTMLInputElement>(null);
   const hydrationKeyRef = React.useRef("");
+  const imageSearchEnabled = Boolean(capabilities?.image_embedding_enabled);
   const contentView = search.contentView;
   const changeContentView = search.setContentView;
 
@@ -141,11 +147,15 @@ export function SearchPanel({
       topK?: number;
       strategy?: SearchStrategy;
       sourceIds?: string[];
+      imageAttachmentId?: string | null;
       saveExploration?: boolean;
       intent?: SearchRunIntent;
     } = {}) => {
       const query = (options.query ?? search.query).trim();
-      if (!query) {
+      const imageAttachmentId = options.imageAttachmentId !== undefined
+        ? options.imageAttachmentId
+        : search.imageAttachment?.id ?? null;
+      if (!query && !imageAttachmentId) {
         search.clear();
         return null;
       }
@@ -164,6 +174,32 @@ export function SearchPanel({
       }
     },
     [changeContentView, onSearchComplete, onSearchError, onSearchStart, search, t],
+  );
+
+  const handleImageFile = React.useCallback(
+    async (file: File) => {
+      if (!imageSearchEnabled || uploadingImage) return;
+      setUploadingImage(true);
+      const previewUrl = URL.createObjectURL(file);
+      try {
+        const uploaded = await api.uploadAttachment(file);
+        search.setImageAttachment({
+          id: uploaded.id,
+          name: uploaded.name || file.name,
+          previewUrl,
+        });
+        void executeSearch({
+          imageAttachmentId: uploaded.id,
+          saveExploration: false,
+        });
+      } catch (error) {
+        URL.revokeObjectURL(previewUrl);
+        toast.error(error instanceof Error ? error.message : t("imageUploadFailed"));
+      } finally {
+        setUploadingImage(false);
+      }
+    },
+    [executeSearch, imageSearchEnabled, search, t, uploadingImage],
   );
 
   const activitySourceIds = React.useMemo(
@@ -349,12 +385,36 @@ export function SearchPanel({
               <button
                 type="submit"
                 aria-label={t("search")}
-                disabled={!search.query.trim() || search.busy}
+                disabled={(!search.query.trim() && !search.imageAttachment) || search.busy || uploadingImage}
                 className="absolute left-2 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none"
               >
                 <SearchIcon className="size-4" />
               </button>
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+                {search.imageAttachment && (
+                  <span className="inline-flex max-w-[min(100%,14rem)] items-center gap-1.5 rounded-md border bg-muted/60 py-0.5 pl-1 pr-1.5 text-xs text-foreground">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={search.imageAttachment.previewUrl}
+                      alt={search.imageAttachment.name}
+                      className="size-5 shrink-0 rounded-xs object-cover"
+                    />
+                    <span className="truncate">{search.imageAttachment.name}</span>
+                    <button
+                      type="button"
+                      aria-label={t("removeImage")}
+                      onClick={() => {
+                        search.setImageAttachment(null);
+                        if (!search.query.trim()) {
+                          search.clear();
+                        }
+                      }}
+                      className="rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </span>
+                )}
                 {search.scoped.map((sc) => (
                   <span
                     key={sc.id}
@@ -415,11 +475,59 @@ export function SearchPanel({
                       setMentionIndex(0);
                     }
                   }}
-                  placeholder={search.scoped.length ? t("continueKeywords") : t("placeholder")}
+                  onPaste={(e) => {
+                    if (!imageSearchEnabled) return;
+                    const imageItem = Array.from(e.clipboardData?.items ?? []).find((item) =>
+                      item.type.startsWith("image/"),
+                    );
+                    const file = imageItem?.getAsFile();
+                    if (file) {
+                      e.preventDefault();
+                      void handleImageFile(file);
+                    }
+                  }}
+                  placeholder={
+                    search.imageAttachment
+                      ? t("imagePlaceholder")
+                      : search.scoped.length
+                        ? t("continueKeywords")
+                        : t("placeholder")
+                  }
                   className="min-w-[8ch] flex-1 bg-transparent py-0.5 text-sm outline-none placeholder:text-muted-foreground"
                 />
               </div>
-              {search.query && (
+              {imageSearchEnabled && (
+                <>
+                  <input
+                    ref={imageInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      if (file) void handleImageFile(file);
+                    }}
+                  />
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        disabled={search.busy || uploadingImage}
+                        onClick={() => imageInputRef.current?.click()}
+                        aria-label={uploadingImage ? t("uploadingImage") : t("uploadImage")}
+                        className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                      >
+                        <ImagePlus className="size-4" />
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent side="bottom">
+                      {uploadingImage ? t("uploadingImage") : t("uploadImage")}
+                    </TooltipContent>
+                  </Tooltip>
+                </>
+              )}
+              {(search.query || search.imageAttachment) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -653,6 +761,9 @@ export function SearchPanel({
             </div>
           ) : (
             <>
+              {search.result.images && search.result.images.length > 0 && (
+                <SearchImageStrip images={search.result.images} compact={compact} />
+              )}
               <ResultList
                 result={search.result}
                 onEventClick={onEventClick}

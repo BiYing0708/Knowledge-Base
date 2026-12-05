@@ -365,3 +365,84 @@ async def test_embedding_reset_rebuilds_images_into_candidate_generation(tmp_pat
             assert await search_images(data_dir, [1.0, 0.0, 0.0, 0.0], source_ids=["src-1"], generation=None) == []
     finally:
         await db.dispose()
+
+
+@pytest.mark.asyncio
+async def test_search_context_tool_uses_image_attachment(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from sag_api.core.config import Settings
+    from sag_api.sag import RetrievedSection, SearchOutcome
+    from sag_api.tools.base import ToolContext
+    from sag_api.tools.builtin import SearchContextTool
+
+    data_dir = str(tmp_path / "engine")
+    upload_dir = tmp_path / "uploads"
+    assets_dir = "book.pdf.parsed.mineru-v1.assets"
+    target_img = upload_dir / "src-1" / assets_dir / "images" / "page_2_image_8.png"
+    target_img.parent.mkdir(parents=True, exist_ok=True)
+    target_img.write_bytes(_make_png(300, 200))
+    query_img = tmp_path / "query.png"
+    query_img.write_bytes(_make_png(200, 150))
+
+    markdown = f"## 坐标系\n\n![]({assets_dir}/images/page_2_image_8.png)\n图1-1 弹体坐标系姿态角\n"
+    adapter = _FakeMultimodalAdapter({"姿态角": [1.0, 0.0, 0.0, 0.0]})
+    assert (
+        await index_document_images(
+            data_dir=data_dir,
+            upload_dir=str(upload_dir),
+            source_id="src-1",
+            document_id="doc-1",
+            markdown=markdown,
+            adapter=adapter,
+            publication_id="pub-1",
+        )
+        == 1
+    )
+
+    runtime_settings = Settings(
+        _env_file=None,
+        data_dir=data_dir,
+        upload_dir=str(upload_dir),
+        embedding_model="qwen3-vl-embedding",
+        embedding_base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        embedding_api_key="sk-test",
+        embedding_dimensions=4,
+    )
+    monkeypatch.setattr(
+        "sag_api.sag.image_vectors.embed_query_vector",
+        AsyncMock(return_value=[1.0, 0.0, 0.0, 0.0]),
+    )
+    monkeypatch.setattr(
+        "sag_api.tools.builtin.published_document_inputs",
+        AsyncMock(return_value={"cfg-1": ("pub-1",)}),
+    )
+
+    section = RetrievedSection(
+        chunk_id="chunk-1",
+        heading="坐标系",
+        content="弹体坐标系用于描述导弹的俯仰角、偏航角和滚转角。",
+        score=0.88,
+        rank=1,
+        source_config_id="cfg-1",
+        source_id="pub-1",
+    )
+    fake_search = SimpleNamespace(
+        search_chunk_vectors_by_vector=AsyncMock(
+            return_value=SearchOutcome(query="", sections=[section], stats={"candidates": 1})
+        )
+    )
+    engine_manager = SimpleNamespace(_settings=runtime_settings, _search=fake_search)
+    source = SimpleNamespace(id="src-1", name="导弹总体设计", sag_source_config_id="cfg-1")
+    ctx = ToolContext(
+        engine_manager=engine_manager,
+        sources=[source],
+        attachments=[{"id": "q1.png", "media_type": "image/png", "path": str(query_img)}],
+    )
+
+    result = await SearchContextTool().invoke({"query": ""}, ctx)
+    assert "弹体坐标系" in result.content
+    assert "【相关知识库图片（多模态检索）】" in result.content
+    assert "page_2_image_8.png?publication=pub-1" in result.content
+    assert len(result.citations) == 1
