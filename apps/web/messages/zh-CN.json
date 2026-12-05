@@ -1124,6 +1124,8 @@
     "alreadyGenerating": "已有回答正在生成，请等待完成或先停止",
     "connectionInterrupted": "连接中断，回答未完成",
     "imageUploadFailed": "图片上传失败，请重试",
+    "dropImageHint": "松开鼠标以上传图片",
+    "dropImageOnly": "请拖入图片文件（png / jpg / webp / gif）",
     "stopFailed": "停止回答失败",
     "userRejected": "用户拒绝执行",
     "approvalFailed": "处理工具审批失败",
@@ -1300,7 +1302,9 @@
     "relatedImages": "相关图片",
     "relatedImageFallback": "知识库图片",
     "openDocument": "查看所属文档",
-    "imageZoom": "点击查看大图"
+    "imageZoom": "点击查看大图",
+    "dropImageHint": "松开以图搜图",
+    "dropImageOnly": "请拖入图片文件（png / jpg / webp / gif）"
   },
   "Graph": {
     "layout": "图谱布局",

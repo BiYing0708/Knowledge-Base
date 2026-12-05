@@ -130,6 +130,8 @@ export function SearchPanel({
   const [mentionOpen, setMentionOpen] = React.useState(false);
   const [mentionIndex, setMentionIndex] = React.useState(0);
   const [uploadingImage, setUploadingImage] = React.useState(false);
+  const [draggingImage, setDraggingImage] = React.useState(false);
+  const dragDepthRef = React.useRef(0);
   const [view, setView] = React.useState<"list" | "graph">("graph");
   const [resultSort, setResultSort] = React.useState<SearchResultSort>("relevance");
   const [compact, setCompact] = React.useState(false);
@@ -377,11 +379,49 @@ export function SearchPanel({
         <div className="flex w-full items-center gap-2">
           <div className="relative flex-1">
             <div
+              onDragEnter={(e) => {
+                if (!imageSearchEnabled || !e.dataTransfer.types.includes("Files")) return;
+                e.preventDefault();
+                dragDepthRef.current += 1;
+                setDraggingImage(true);
+              }}
+              onDragOver={(e) => {
+                if (!imageSearchEnabled || !e.dataTransfer.types.includes("Files")) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "copy";
+              }}
+              onDragLeave={(e) => {
+                if (!imageSearchEnabled || !e.dataTransfer.types.includes("Files")) return;
+                e.preventDefault();
+                dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+                if (dragDepthRef.current === 0) setDraggingImage(false);
+              }}
+              onDrop={(e) => {
+                if (!imageSearchEnabled || !e.dataTransfer.types.includes("Files")) return;
+                e.preventDefault();
+                dragDepthRef.current = 0;
+                setDraggingImage(false);
+                const imageFile = Array.from(e.dataTransfer.files).find((f) =>
+                  f.type.startsWith("image/"),
+                );
+                if (!imageFile) {
+                  toast.error(t("dropImageOnly"));
+                  return;
+                }
+                void handleImageFile(imageFile);
+              }}
               className={cn(
-                "flex min-h-11 items-center gap-1 rounded-lg border border-input bg-card py-1.5 pl-10 pr-2 shadow-soft transition-[border-color,box-shadow]",
+                "relative flex min-h-11 items-center gap-1 rounded-lg border border-input bg-card py-1.5 pl-10 pr-2 shadow-soft transition-[border-color,box-shadow]",
                 "focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/25",
+                draggingImage && "border-dashed border-primary ring-2 ring-primary/25",
               )}
             >
+              {draggingImage && (
+                <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 rounded-lg bg-background/85 text-xs font-medium text-primary backdrop-blur-[1px]">
+                  <ImagePlus className="size-4" />
+                  <span>{t("dropImageHint")}</span>
+                </div>
+              )}
               <button
                 type="submit"
                 aria-label={t("search")}
