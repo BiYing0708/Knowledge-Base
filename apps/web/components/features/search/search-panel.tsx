@@ -369,7 +369,7 @@ export function SearchPanel({
       className={cn(
         "flex h-full min-h-0 w-full flex-col overflow-y-auto [scrollbar-gutter:stable]",
         compact ? "gap-3 p-3" : "gap-6 p-6",
-        graphViewActive && "h-full min-h-0 overflow-hidden",
+        graphViewActive && !search.result?.images?.length && "h-full min-h-0 overflow-hidden",
         className,
       )}
     >
@@ -746,8 +746,11 @@ export function SearchPanel({
               )}
             </div>
           )}
+          {search.result.images && search.result.images.length > 0 && (
+            <SearchImageStrip images={search.result.images} compact={compact} />
+          )}
           {activeView === "graph" && search.result.events.length > 0 ? (
-            <div className="min-h-0 flex-1">
+            <div className="min-h-[360px] flex-1">
               <SearchGraph
                 events={search.result.events}
                 entities={search.result.entities}
@@ -761,9 +764,6 @@ export function SearchPanel({
             </div>
           ) : (
             <>
-              {search.result.images && search.result.images.length > 0 && (
-                <SearchImageStrip images={search.result.images} compact={compact} />
-              )}
               <ResultList
                 result={search.result}
                 onEventClick={onEventClick}
