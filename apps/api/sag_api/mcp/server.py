@@ -21,7 +21,13 @@ from pydantic import Field
 
 from sag_api.services.insight_service import find_entity_context
 from sag_api.services.outline_service import build_outline, render_outline_text
-from sag_api.services.retrieval_service import get_published_chunk, grep_published_chunks, retrieve_relevant_sections
+from sag_api.services.retrieval_service import (
+    filter_images_by_publication,
+    get_published_chunk,
+    grep_published_chunks,
+    published_document_inputs,
+    retrieve_relevant_sections,
+)
 
 if TYPE_CHECKING:
     from sag_api.core.config import Settings
@@ -227,6 +233,7 @@ def build_source_mcp(
         if not normalized:
             return "（空查询）"
         async with scope.vector_read():
+            published = await published_document_inputs(selected)
             outcome = await retrieve_relevant_sections(
                 scope.engine_manager,
                 selected,
@@ -248,7 +255,7 @@ def build_source_mcp(
                     img_vector = await embed_query_vector(runtime_settings, text=normalized)
                     if img_vector is not None:
                         image_hits = await search_images(
-                            runtime_settings.data_dir,
+                            runtime_settings.effective_data_dir,
                             img_vector,
                             source_ids=[source.id for source in selected],
                             top_k=DEFAULT_IMAGE_TOP_K,
@@ -256,6 +263,13 @@ def build_source_mcp(
                         )
             except Exception:  # noqa: BLE001 - MCP 旁路图片检索失败不阻断文本检索
                 image_hits = []
+            if image_hits:
+                current = await published_document_inputs(selected)
+                image_hits = (
+                    filter_images_by_publication(image_hits, selected, published)
+                    if current == published
+                    else []
+                )
         text = _sections_to_text(outcome.sections, selected)
         if image_hits:
             source_names = {source.id: source.name for source in selected}

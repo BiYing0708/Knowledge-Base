@@ -33,6 +33,13 @@ class ResetPreview(BaseModel):
     document_count: int
 
 
+class ImageResetFailure(BaseModel):
+    source_id: str
+    document_id: str
+    filename: str
+    error_type: str
+
+
 class ResetStatus(BaseModel):
     id: str
     status: JobStatus
@@ -47,3 +54,5 @@ class ResetStatus(BaseModel):
     completed_sources: int = 0
     completed_vectors: int = 0
     total_vectors: int = 0
+    image_indexed: int = 0
+    image_failures: list[ImageResetFailure] = Field(default_factory=list)

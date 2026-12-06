@@ -24,6 +24,7 @@ from sag_api.generation import build_citations
 from sag_api.sag import RetrievedSection
 from sag_api.services.retrieval_service import (
     event_scores_from_evidence,
+    filter_images_by_publication,
     published_document_inputs,
     recall_event_scores,
     retrieve_relevant_sections,
@@ -290,7 +291,7 @@ class SearchContextTool(Tool):
                     )
                     if mm_vector is not None:
                         image_hits = await search_images(
-                            runtime_settings.data_dir,
+                            runtime_settings.effective_data_dir,
                             mm_vector,
                             source_ids=[source.id for source in ctx.sources],
                             top_k=DEFAULT_IMAGE_TOP_K,
@@ -409,6 +410,7 @@ class SearchContextTool(Tool):
             )
         if published != await published_document_inputs(ctx.sources):
             sections = []
+            image_hits = []
             graph = None
         offset = max(0, ctx.citation_offset)
         citations = build_citations(sections, source_refs, list(graph.events) if graph is not None else None)
@@ -433,7 +435,7 @@ class SearchContextTool(Tool):
                     img_vector = await embed_query_vector(runtime_settings, text=query)
                     if img_vector is not None:
                         image_hits = await search_images(
-                            runtime_settings.data_dir,
+                            runtime_settings.effective_data_dir,
                             img_vector,
                             source_ids=[source.id for source in ctx.sources],
                             top_k=DEFAULT_IMAGE_TOP_K,
@@ -441,6 +443,13 @@ class SearchContextTool(Tool):
                         )
             except Exception:  # noqa: BLE001 - 旁路图片召回失败不阻断文本检索
                 log.warning("Agent 旁路图片检索失败，已忽略", exc_info=True)
+        if image_hits:
+            current = await published_document_inputs(ctx.sources)
+            image_hits = (
+                filter_images_by_publication(image_hits, ctx.sources, published)
+                if current == published
+                else []
+            )
         if image_hits:
             source_names = {source.id: source.name for source in ctx.sources}
             image_lines = ["【相关知识库图片（多模态检索）】"]

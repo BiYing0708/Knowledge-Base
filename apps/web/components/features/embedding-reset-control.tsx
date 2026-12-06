@@ -24,7 +24,9 @@ function runningStageKey(stage: string) {
 }
 
 function stageKey(job: EmbeddingResetJob) {
-  if (job.status === "succeeded") return "resetComplete";
+  if (job.status === "succeeded") {
+    return (job.image_failures?.length ?? 0) > 0 ? "resetCompleteWithImageFailures" : "resetComplete";
+  }
   if (job.status === "failed") return "resetFailed";
   if (job.status === "paused") return "resetPaused";
   if (job.status === "queued") return "resetQueued";
@@ -162,6 +164,10 @@ export function EmbeddingResetControl({ disabled, enableHint, readDraft, onBusy,
           <p>{t("resetFailedStage", { stage: t(runningStageKey(job.failed_stage)) })}</p>}
         {job.error && <p className="break-words text-destructive">{job.error}</p>}
         {job.status === "failed" && <p>{t("resetRetryHint")}</p>}
+        {job.status === "succeeded" && (job.image_failures?.length ?? 0) > 0 && <>
+          <p role="alert">{t("resetImageFailures", { count: job.image_failures.length })}</p>
+          <p>{t("resetImageRetryHint")}</p>
+        </>}
       </div>}
       <ConfirmDialog
         open={preview !== null}

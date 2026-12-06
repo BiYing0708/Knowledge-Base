@@ -778,6 +778,7 @@ async def _process_document_unlocked(
             delete_by_document,
             index_document_images_if_enabled,
             is_image_embedding_enabled,
+            published_parent_for,
         )
 
         runtime_settings = getattr(engine_manager, "_settings", None)
@@ -795,11 +796,12 @@ async def _process_document_unlocked(
                         document_id=document.id,
                         markdown=published_md,
                         publication_id=document.sag_source_id,
+                        published_parent=published_parent_for(document.storage_path),
                     )
             else:
                 await asyncio.to_thread(
                     delete_by_document,
-                    runtime_settings.data_dir,
+                    runtime_settings.effective_data_dir,
                     document.id,
                     generation=getattr(runtime_settings, "active_vector_generation", None),
                 )
@@ -926,7 +928,7 @@ async def _delete_document_task_unlocked(
     if runtime_settings is not None:
         await asyncio.to_thread(
             delete_by_document,
-            runtime_settings.data_dir,
+            runtime_settings.effective_data_dir,
             document.id,
             generation=getattr(runtime_settings, "active_vector_generation", None),
         )
@@ -1056,7 +1058,7 @@ async def _delete_source_task_unlocked(
     if runtime_settings is not None:
         await asyncio.to_thread(
             delete_by_source,
-            runtime_settings.data_dir,
+            runtime_settings.effective_data_dir,
             source_id,
             generation=getattr(runtime_settings, "active_vector_generation", None),
         )

@@ -71,6 +71,21 @@ dsh plugin --profile web exec dsh-sag setup --url http://127.0.0.1:8000
 
 上传文件、写入文本或管理文档时，若存在多个知识库且未配置默认项，请明确指定目标知识库。先使用 `sag_search`，再将返回的 `evidence_ref` 原样交给 `sag_read`，后续分页使用返回的下一页偏移量。
 
+### 检索图片结果
+
+`sag_search` 的 `images[].imageUrl` 保持 `/api/v1/sources/...` 形式的相对路径，相对于当前 SAG origin，不是公网 URL，也不是本地文件路径。`caption`、`heading`、`score` 可直接用于文字回答。使用 `new URL(imageUrl, apiUrl).toString()` 解析图片地址；其中 `apiUrl` 可以是 `http://127.0.0.1:8000/api/v1`，前导 `/` 会正确复用 `http://127.0.0.1:8000` origin。
+
+插件凭据仍由 dsh Credentials 管理，不出现在 `images`、渲染文本或模型提示中。HTTP 取图与 MCP transport 是不同通道；资源端点要求认证时，在 HTTP 请求头中使用 `Authorization: Bearer <SAG_TOKEN>`，不得把 token 拼进 URL、Markdown 或工具输出。
+
+```bash
+curl \
+  -H "Authorization: Bearer ${SAG_TOKEN}" \
+  "http://127.0.0.1:8000/api/v1/sources/default/assets/book.assets/images/figure.png?publication=pub-1" \
+  --output figure.png
+```
+
+宿主不能发送带认证的图片请求时，应通过已有凭据连接获取图片，或只引用图注和来源；不能假设改成绝对 URL 就可匿名展示。
+
 ## 直接告诉 dsh
 
 - “在 SAG 中查找上传限制，并给出原文依据。”

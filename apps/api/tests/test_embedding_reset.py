@@ -144,3 +144,65 @@ async def test_reset_probes_before_confirmation_and_only_publishes_complete_vect
                     assert result["completed_vectors"] == result["total_vectors"] == 4
     finally:
         await db.dispose()
+
+
+async def test_image_rebuild_records_sanitized_failure_and_processes_later_documents(tmp_path, monkeypatch):
+    from uuid import uuid4
+
+    from sag_api.sag import image_vectors
+    from sag_api.services.embedding_reset import _rebuild_source_images
+
+    db = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'image-failures.db'}")
+    async with db.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    sessions = async_sessionmaker(db, expire_on_commit=False)
+    target = Settings(
+        _env_file=None,
+        data_dir=str(tmp_path / "engine"),
+        upload_dir=str(tmp_path / "uploads"),
+        embedding_model="qwen3-vl-embedding",
+        embedding_base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        embedding_api_key="sk-test",
+        embedding_dimensions=4,
+    )
+    calls = []
+
+    async def fail_first_document(**kwargs):
+        calls.append(kwargs["document_id"])
+        if kwargs["document_id"] == "doc-1":
+            raise ValueError("provider request contained a private endpoint and credential")
+        return 1
+
+    monkeypatch.setattr(image_vectors, "index_document_images_if_enabled", fail_first_document)
+    manager = SimpleNamespace(
+        settings=target,
+        get_document_markdown=AsyncMock(return_value="![](book.assets/images/figure.png)"),
+    )
+
+    try:
+        async with sessions() as session:
+            source = Source(id="source", name="Publications", sag_source_config_id="source-config")
+            session.add(source)
+            await session.flush()
+            session.add_all([
+                Document(
+                    id=document_id, source_id=source.id, sag_source_id=f"pub-{document_id}",
+                    status=DocumentStatus.READY, filename=f"{document_id}.pdf", storage_path=f"{document_id}.pdf",
+                )
+                for document_id in ("doc-1", "doc-2")
+            ])
+            await session.commit()
+            result = await _rebuild_source_images(session, manager, source, target, uuid4().hex)
+
+        assert calls == ["doc-1", "doc-2"]
+        assert result.indexed == 1
+        assert result.failures == [{
+            "source_id": "source",
+            "document_id": "doc-1",
+            "filename": "doc-1.pdf",
+            "error_type": "ValueError",
+        }]
+        assert "private endpoint" not in str(result.failures)
+        assert "credential" not in str(result.failures)
+    finally:
+        await db.dispose()
