@@ -71,6 +71,21 @@ Upload, text ingestion and reprocessing run asynchronously. Use document inspect
 
 For uploads, text ingestion and document operations, specify the target knowledge base when more than one exists and no default is configured. Use `sag_search` before `sag_read`; pass the returned `evidence_ref` unchanged and continue reading with the returned next offset.
 
+### Image search results
+
+`sag_search` keeps `images[].imageUrl` as an `/api/v1/sources/...` relative path against the current SAG origin, not a public URL or local file path. Use `caption`, `heading`, and `score` directly in text answers. Resolve the image address with `new URL(imageUrl, apiUrl).toString()`; `apiUrl` can be `http://127.0.0.1:8000/api/v1`, and the leading `/` correctly reuses the `http://127.0.0.1:8000` origin.
+
+Plugin credentials remain managed by dsh Credentials and never appear in `images`, rendered text, or model prompts. Fetching an image over HTTP uses a different channel from MCP transport. When the resource endpoint requires authentication, use the `Authorization: Bearer <SAG_TOKEN>` HTTP header; never put tokens in URLs, Markdown, or tool output.
+
+```bash
+curl \
+  -H "Authorization: Bearer ${SAG_TOKEN}" \
+  "http://127.0.0.1:8000/api/v1/sources/default/assets/book.assets/images/figure.png?publication=pub-1" \
+  --output figure.png
+```
+
+If the host cannot send authenticated image requests, fetch images through the existing credentialed connection or cite only the caption and source. Do not assume that converting the path to an absolute URL makes the image anonymously displayable.
+
 ## Ask dsh naturally
 
 - “Search SAG for the upload limit and cite the original text.”

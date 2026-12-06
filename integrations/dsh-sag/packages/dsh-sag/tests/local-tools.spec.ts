@@ -169,6 +169,43 @@ describe('local SAG tools', () => {
     ])
   })
 
+  it('maps and renders local image hits without exposing connection credentials', async () => {
+    const api = gateway()
+    api.search.mockResolvedValue({
+      query: 'q',
+      summary: '',
+      stats: {},
+      evidences: [],
+      images: [{
+        id: 'img-1',
+        sourceId: 'default',
+        sourceName: 'Default',
+        documentId: 'doc-1',
+        imageUrl: '/api/v1/sources/default/assets/book.assets/images/figure.png?publication=pub-1',
+        caption: 'Figure 1',
+        heading: 'Manual',
+        score: 0.75,
+      }],
+    })
+    const tool = createSearchTool(managerWith(api), config)
+
+    const result = await tool.execute({ query: 'q' }, exec)
+
+    expect(result).toMatchObject({ images: [{
+      id: 'img-1',
+      documentId: 'doc-1',
+      imageUrl: '/api/v1/sources/default/assets/book.assets/images/figure.png?publication=pub-1',
+      caption: 'Figure 1',
+      score: 0.75,
+    }] })
+    const output = tool.output.render({ query: 'q' }, result as JsonValue)
+    expect(output[0]).toMatchObject({ type: 'text', text: expect.stringContaining('Related images:') })
+    expect(output[0]).toMatchObject({ type: 'text', text: expect.stringContaining('Figure 1') })
+    expect(output[0]).toMatchObject({ type: 'text', text: expect.stringContaining('image_url: /api/v1/') })
+    expect(JSON.stringify(result)).not.toContain(descriptor.accessToken)
+    expect(JSON.stringify(output)).not.toContain(descriptor.accessToken)
+  })
+
   it('executes the positive contract of all eleven tools and keeps status transport-free', async () => {
     const api = gateway()
     api.getDocument.mockResolvedValue({

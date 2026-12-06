@@ -81,6 +81,12 @@ def _target_settings(patch: dict) -> Settings:
     return target
 
 
+@dataclass(frozen=True, slots=True)
+class ImageRebuildResult:
+    indexed: int
+    failures: list[dict[str, str]]
+
+
 @dataclass
 class Inventory:
     sources: list[Source]
@@ -226,15 +232,19 @@ async def _rebuild_source_images(
     source: Source,
     target: Settings,
     generation: str,
-) -> int:
+) -> ImageRebuildResult:
     """将目标信源已发布文档的图片向量重建至候选向量代（仅多模态模型启用）。"""
-    from sag_api.sag.image_vectors import index_document_images_if_enabled, is_image_embedding_enabled
+    from sag_api.sag.image_vectors import (
+        index_document_images_if_enabled,
+        is_image_embedding_enabled,
+        published_parent_for,
+    )
 
     if not is_image_embedding_enabled(target):
-        return 0
+        return ImageRebuildResult(0, [])
     get_markdown = getattr(engine_manager, "get_document_markdown", None)
     if not callable(get_markdown):
-        return 0
+        return ImageRebuildResult(0, [])
     documents = list(
         (
             await session.scalars(
@@ -244,25 +254,39 @@ async def _rebuild_source_images(
             )
         ).all()
     )
-    overrides = (source.config or {}).get("engine") or {}
-    source_data_dir = str(overrides.get("data_dir") or target.data_dir)
-    total_images = 0
+    indexed = 0
+    failures: list[dict[str, str]] = []
     for doc in documents:
         if not doc.sag_source_id:
             continue
         markdown = await get_markdown(source.sag_source_config_id, doc.sag_source_id, source=source)
         if not markdown:
             continue
-        total_images += await index_document_images_if_enabled(
-            settings=target,
-            source_id=source.id,
-            document_id=doc.id,
-            markdown=markdown,
-            publication_id=doc.sag_source_id,
-            data_dir=source_data_dir,
-            generation=generation,
-        )
-    return total_images
+        try:
+            indexed += await index_document_images_if_enabled(
+                settings=target,
+                source_id=source.id,
+                document_id=doc.id,
+                markdown=markdown,
+                publication_id=doc.sag_source_id,
+                data_dir=engine_manager.settings.effective_data_dir,
+                generation=generation,
+                published_parent=published_parent_for(doc.storage_path),
+            )
+        except Exception as error:  # noqa: BLE001
+            failures.append({
+                "source_id": source.id,
+                "document_id": doc.id,
+                "filename": doc.filename,
+                "error_type": type(error).__name__,
+            })
+            log.warning(
+                "图片向量重建失败，继续后续文档 source=%s doc=%s error_type=%s",
+                source.id,
+                doc.id,
+                type(error).__name__,
+            )
+    return ImageRebuildResult(indexed=indexed, failures=failures)
 
 
 async def _discard(session, engine_manager, generation: str | None) -> None:
@@ -321,6 +345,8 @@ async def run_reset(session: AsyncSession, job: Job, *, engine_manager, job_queu
                 total += await engine_manager.count_source_vectors(source, inventory.inputs[source.id])
             await checkpoint(stage="building", total_vectors=total)
             finished = job.payload.get("completed_sources", 0)
+            image_indexed = int(job.payload.get("image_indexed", 0))
+            image_failures = list(job.payload.get("image_failures", []))
             if not sources:
                 await engine_manager.rebuild_source_vectors(None, [], target, job_id, {}, None)
             for index, source in enumerate(sources[finished:], start=finished):
@@ -334,10 +360,18 @@ async def run_reset(session: AsyncSession, job: Job, *, engine_manager, job_queu
                     source, inventory.inputs[source.id], target, job_id,
                     job.payload.get("source_checkpoint") or {}, record_batch,
                 )
-                await _rebuild_source_images(session, engine_manager, source, target, job_id)
+                image_result = await _rebuild_source_images(session, engine_manager, source, target, job_id)
+                image_indexed += image_result.indexed
+                image_failures.extend(image_result.failures)
                 completed = completed_before + vector_count(counts)
-                await checkpoint(completed_sources=index + 1, finished_source_vectors=completed,
-                                 completed_vectors=completed, source_checkpoint={})
+                await checkpoint(
+                    completed_sources=index + 1,
+                    finished_source_vectors=completed,
+                    completed_vectors=completed,
+                    source_checkpoint={},
+                    image_indexed=image_indexed,
+                    image_failures=image_failures,
+                )
             if job.payload.get("completed_vectors", 0) != total:
                 raise ConflictError("已完成的向量数与预计数量不一致，请重试")
             await checkpoint(stage="verifying", current_source=None)

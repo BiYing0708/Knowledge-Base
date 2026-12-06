@@ -21,7 +21,7 @@ import struct
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, unquote
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from sag_api.core.config import Settings
 from sag_api.core.embedding_policy import is_qwen_vl_embedding
@@ -64,6 +64,7 @@ class ImageSearchHit:
     caption: str
     heading: str
     score: float
+    publication_id: str | None = None
 
 
 def is_image_embedding_enabled(settings: Settings) -> bool:
@@ -206,12 +207,21 @@ def _adjacent_caption(lines: list[str], index: int, alt: str) -> str:
     return alt.strip()[:200]
 
 
+def published_parent_for(storage_path: str | None) -> Path | None:
+    """提取已发布输入文件的真实父目录；无目录部分的纯文件名返回 None，回退到信源根目录。"""
+    if not storage_path:
+        return None
+    parent = Path(storage_path).parent
+    return parent if parent != Path(".") else None
+
+
 def extract_document_images(
     markdown: str,
     *,
     upload_dir: str,
     source_id: str,
     publication_id: str | None = None,
+    published_parent: os.PathLike[str] | None = None,
 ) -> list[DocumentImageCandidate]:
     """从解析后的 Markdown 中提取可入库的图片、所属标题与图注（已过滤公式/小图）。"""
     lines = markdown.splitlines()
@@ -235,7 +245,13 @@ def extract_document_images(
             key = (assets_dir, image_path)
             if key in seen:
                 continue
-            resolved = resolve_source_asset_image(upload_dir, source_id, assets_dir, image_path)
+            resolved = resolve_source_asset_image(
+                upload_dir,
+                source_id,
+                assets_dir,
+                image_path,
+                published_parent=published_parent,
+            )
             if resolved is None or not should_index_image(resolved, image_path):
                 continue
             seen.add(key)
@@ -341,11 +357,12 @@ def _upsert_rows_sync(
     generation: str | None = None,
 ) -> None:
     db = _open_lancedb(data_dir, generation)
-    if IMAGE_TABLE_NAME not in _table_names(db):
-        table = db.create_table(IMAGE_TABLE_NAME, schema=_image_table_schema(dimensions))
-    else:
-        table = db.open_table(IMAGE_TABLE_NAME)
-        table.delete(f"document_id = {_sql_literal(document_id)}")
+    table = db.create_table(
+        IMAGE_TABLE_NAME,
+        schema=_image_table_schema(dimensions),
+        exist_ok=True,
+    )
+    table.delete(f"document_id = {_sql_literal(document_id)}")
     if rows:
         table.add(rows)
 
@@ -380,15 +397,18 @@ def _search_rows_sync(
     for row in raw_rows:
         distance = float(row.get("_distance", 1.0))
         score = max(0.0, min(1.0, 1.0 - distance))
+        image_url = str(row.get("image_url") or "")
+        publication_id = parse_qs(urlsplit(image_url).query).get("publication", [None])[0]
         hits.append(
             ImageSearchHit(
                 id=str(row.get("id") or ""),
                 source_id=str(row.get("source_id") or ""),
                 document_id=str(row.get("document_id") or ""),
-                image_url=str(row.get("image_url") or ""),
+                image_url=image_url,
                 caption=str(row.get("caption") or ""),
                 heading=str(row.get("heading") or ""),
                 score=round(score, 4),
+                publication_id=publication_id,
             )
         )
     return hits
@@ -423,6 +443,7 @@ async def index_document_images(
     adapter: Any,
     publication_id: str | None = None,
     generation: str | None = None,
+    published_parent: os.PathLike[str] | None = None,
     batch_size: int = _EMBED_BATCH_SIZE,
 ) -> int:
     """为单篇文档提取并写入图片向量；先清旧数据再写新数据（幂等）。"""
@@ -432,6 +453,7 @@ async def index_document_images(
         upload_dir=upload_dir,
         source_id=source_id,
         publication_id=publication_id,
+        published_parent=published_parent,
     )
     if not candidates:
         await asyncio.to_thread(delete_by_document, data_dir, document_id, generation=generation)
@@ -480,6 +502,7 @@ async def index_document_images_if_enabled(
     publication_id: str | None = None,
     data_dir: str | None = None,
     generation: str | None = None,
+    published_parent: os.PathLike[str] | None = None,
 ) -> int:
     """按模型兼容开关决定是否执行图片向量化；非 qwen3-vl-embedding 直接跳过。"""
     adapter = build_multimodal_embedding_adapter(settings)
@@ -490,7 +513,7 @@ async def index_document_images_if_enabled(
     )
     try:
         return await index_document_images(
-            data_dir=data_dir or settings.data_dir,
+            data_dir=data_dir or settings.effective_data_dir,
             upload_dir=settings.upload_dir,
             source_id=source_id,
             document_id=document_id,
@@ -498,6 +521,7 @@ async def index_document_images_if_enabled(
             adapter=adapter,
             publication_id=publication_id,
             generation=resolved_generation,
+            published_parent=published_parent,
         )
     finally:
         await adapter.close()

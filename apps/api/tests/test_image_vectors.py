@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import struct
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import ValidationError as PydanticValidationError
 
 from sag_api.core.config import Settings
+from sag_api.sag import RetrievedSection, SearchOutcome
 from sag_api.sag.image_vectors import (
     delete_by_document,
     delete_by_source,
@@ -287,6 +292,7 @@ async def test_image_vectors_isolate_candidate_generation_and_dimensions(tmp_pat
     new_hits = await search_images(data_dir, [0.0, 1.0, 0.0, 0.0, 0.0, 0.0], generation=new_generation, top_k=3)
     assert len(old_hits) == 1 and old_hits[0].image_url.endswith("?publication=pub-1")
     assert len(new_hits) == 1 and new_hits[0].image_url.endswith("?publication=pub-1")
+    assert new_hits[0].publication_id == "pub-1"
     assert new_hits[0].score > 0.99
 
 
@@ -354,10 +360,13 @@ async def test_embedding_reset_rebuilds_images_into_candidate_generation(tmp_pat
                 embedding_model="Qwen/Qwen3-Embedding-4B",
                 embedding_dimensions=4,
             )
-            manager = SimpleNamespace(get_document_markdown=AsyncMock(return_value=markdown))
+            manager = SimpleNamespace(
+                settings=vl_target,
+                get_document_markdown=AsyncMock(return_value=markdown),
+            )
 
-            assert await _rebuild_source_images(session, manager, source, text_target, generation) == 0
-            assert await _rebuild_source_images(session, manager, source, vl_target, generation) == 1
+            assert (await _rebuild_source_images(session, manager, source, text_target, generation)).indexed == 0
+            assert (await _rebuild_source_images(session, manager, source, vl_target, generation)).indexed == 1
 
             hits = await search_images(data_dir, [1.0, 0.0, 0.0, 0.0], source_ids=["src-1"], generation=generation)
             assert len(hits) == 1
@@ -446,3 +455,196 @@ async def test_search_context_tool_uses_image_attachment(tmp_path: Path, monkeyp
     assert "【相关知识库图片（多模态检索）】" in result.content
     assert "page_2_image_8.png?publication=pub-1" in result.content
     assert len(result.citations) == 1
+
+
+def test_extract_document_images_uses_reprocess_candidate_parent(tmp_path: Path):
+    upload_dir = tmp_path / "uploads"
+    source_root = upload_dir / "src-1"
+    candidate_parent = source_root / ".document-candidates" / "doc-1" / "job-1"
+    assets_dir = "book.pdf.parsed.mineru-v1.assets"
+    image = candidate_parent / assets_dir / "images" / "figure.png"
+    image.parent.mkdir(parents=True)
+    image.write_bytes(_make_png(300, 200))
+
+    candidates = extract_document_images(
+        f"![]({assets_dir}/images/figure.png)",
+        upload_dir=str(upload_dir),
+        source_id="src-1",
+        publication_id="pub-2",
+        published_parent=candidate_parent,
+    )
+
+    assert len(candidates) == 1
+    assert candidates[0].file_path == str(image)
+    assert candidates[0].image_url.endswith("?publication=pub-2")
+
+
+@pytest.mark.asyncio
+async def test_reset_images_ignore_source_data_dir_override(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from sag_api.db.base import Base
+    from sag_api.db.models import Document, Source
+    from sag_api.enums import DocumentStatus
+    from sag_api.sag import image_vectors
+    from sag_api.services.embedding_reset import _rebuild_source_images
+
+    db = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'active-dir.db'}")
+    async with db.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    sessions = async_sessionmaker(db, expire_on_commit=False)
+    configured = tmp_path / "configured"
+    active = tmp_path / "active"
+    source_override = tmp_path / "source-override"
+    upload_dir = tmp_path / "uploads"
+    assets_dir = "book.pdf.parsed.mineru-v1.assets"
+    image = upload_dir / "src-1" / assets_dir / "images" / "figure.png"
+    image.parent.mkdir(parents=True)
+    image.write_bytes(_make_png(300, 200))
+    markdown = f"![]({assets_dir}/images/figure.png)"
+    target = Settings(
+        _env_file=None,
+        data_dir=str(configured),
+        upload_dir=str(upload_dir),
+        embedding_model="qwen3-vl-embedding",
+        embedding_base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        embedding_api_key="sk-test",
+        embedding_dimensions=4,
+    )
+    target.activate_data_dir(active)
+    adapter = _FakeMultimodalAdapter({"": [1.0, 0.0, 0.0, 0.0]})
+    monkeypatch.setattr(image_vectors, "build_multimodal_embedding_adapter", lambda _settings: adapter)
+    manager = SimpleNamespace(settings=target, get_document_markdown=AsyncMock(return_value=markdown))
+
+    try:
+        async with sessions() as session:
+            source = Source(
+                id="src-1",
+                name="Manual",
+                sag_source_config_id="cfg-1",
+                config={"engine": {"data_dir": str(source_override)}},
+            )
+            session.add(source)
+            await session.flush()
+            session.add(Document(
+                id="doc-1", source_id="src-1", sag_source_id="pub-1",
+                status=DocumentStatus.READY, filename="book.pdf", storage_path="book.pdf",
+            ))
+            await session.commit()
+            generation = uuid4().hex
+            assert (await _rebuild_source_images(session, manager, source, target, generation)).indexed == 1
+
+        hits = await search_images(str(active), [1.0, 0.0, 0.0, 0.0], generation=generation)
+        assert len(hits) == 1
+        assert await search_images(str(configured), [1.0, 0.0, 0.0, 0.0], generation=generation) == []
+        assert await search_images(str(source_override), [1.0, 0.0, 0.0, 0.0], generation=generation) == []
+    finally:
+        await db.dispose()
+
+
+def test_first_concurrent_image_table_creation_keeps_both_documents(tmp_path: Path, monkeypatch):
+    from sag_api.sag import image_vectors
+
+    data_dir = str(tmp_path / "engine")
+    barrier = Barrier(2)
+    original_table_names = image_vectors._table_names
+
+    def synchronized_table_names(db):
+        names = original_table_names(db)
+        if image_vectors.IMAGE_TABLE_NAME not in names:
+            barrier.wait(timeout=5)
+        return names
+
+    monkeypatch.setattr(image_vectors, "_table_names", synchronized_table_names)
+
+    def write(document_id: str):
+        row = {
+            "id": f"{document_id}:figure.png",
+            "source_id": "src-1",
+            "document_id": document_id,
+            "assets_dir": "book.assets",
+            "image_path": "figure.png",
+            "image_url": f"/api/v1/sources/src-1/assets/book.assets/images/figure.png?publication={document_id}",
+            "caption": "Figure",
+            "heading": "Manual",
+            "vector": [1.0, 0.0, 0.0, 0.0],
+        }
+        image_vectors._upsert_rows_sync(data_dir, document_id, [row], 4)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(write, ["doc-1", "doc-2"]))
+
+    db = image_vectors._open_lancedb(data_dir)
+    assert db.open_table(image_vectors.IMAGE_TABLE_NAME).count_rows() == 2
+
+
+def test_image_hits_are_filtered_by_current_publication():
+    from sag_api.sag.image_vectors import ImageSearchHit
+    from sag_api.services.retrieval_service import filter_images_by_publication
+
+    source = SimpleNamespace(id="src", name="Manual", sag_source_config_id="cfg")
+    hits = [
+        ImageSearchHit(
+            id="old", source_id="src", document_id="doc-old",
+            image_url="/api/v1/sources/src/assets/book.assets/images/old.png?publication=old",
+            caption="Old", heading="Manual", score=0.9, publication_id="old",
+        ),
+        ImageSearchHit(
+            id="new", source_id="src", document_id="doc-new",
+            image_url="/api/v1/sources/src/assets/book.assets/images/new.png?publication=new",
+            caption="New", heading="Manual", score=0.8, publication_id="new",
+        ),
+    ]
+
+    visible = filter_images_by_publication(hits, [source], {"cfg": ("new",)})
+
+    assert [hit.id for hit in visible] == ["new"]
+
+
+@pytest.mark.asyncio
+async def test_global_search_discards_images_when_publication_changes(monkeypatch):
+    from sag_api.api.v1 import search as search_routes
+    from sag_api.schemas.search import GlobalSearchRequest, ImageHitOut
+
+    source = SimpleNamespace(id="src", name="Manual", sag_source_config_id="cfg")
+    old_image = ImageHitOut(
+        id="old", source_id="src", source_name="Manual", document_id="doc",
+        image_url="/api/v1/sources/src/assets/book.assets/images/old.png?publication=old",
+        caption="Old", heading="Manual", score=0.9,
+    )
+    section = RetrievedSection(
+        chunk_id="chunk-old", heading="Old", content="Old evidence", score=0.9,
+        rank=1, source_config_id="cfg", source_id="old",
+    )
+    monkeypatch.setattr(search_routes, "search_source_candidates", AsyncMock(return_value=[source]))
+    monkeypatch.setattr(
+        search_routes,
+        "published_document_inputs",
+        AsyncMock(side_effect=[{"cfg": ("old",)}, {"cfg": ("new",)}]),
+    )
+    monkeypatch.setattr(
+        search_routes,
+        "_recall_images",
+        AsyncMock(return_value=([old_image], [1.0, 0.0])),
+    )
+    monkeypatch.setattr(
+        search_routes,
+        "_retrieve_search_evidence",
+        AsyncMock(return_value=(SearchOutcome(query="q", sections=[section], stats={}), {}, False)),
+    )
+    monkeypatch.setattr(
+        search_routes,
+        "_event_graph_fields",
+        AsyncMock(return_value={"events": [], "entities": [], "relations": []}),
+    )
+    session = AsyncMock()
+    body = GlobalSearchRequest(query="q", source_ids=["src"], image_attachment_id="query.png")
+
+    prepared = await search_routes._prepare_global_search(session, SimpleNamespace(), body)
+
+    assert prepared.response.sections == []
+    assert prepared.response.images == []

@@ -288,6 +288,13 @@ export interface EmbeddingResetJob {
   current_source: string | null;
   target: EmbeddingResetIdentity;
   error: string | null;
+  image_indexed: number;
+  image_failures: Array<{
+    source_id: string;
+    document_id: string;
+    filename: string;
+    error_type: string;
+  }>;
 }
 
 export interface ModelConfig {

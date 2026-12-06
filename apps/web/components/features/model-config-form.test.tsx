@@ -436,7 +436,7 @@ describe("resetting all knowledge base vectors", () => {
   const draft = { embedding_model: target.model, embedding_dimensions: target.dimensions };
   const queued = { id: "job-reset", status: "queued", stage: "queued", progress: 0, target,
     source_count: 1, completed_sources: 0, document_count: 3, total_vectors: 50,
-    completed_vectors: 0, current_source: null, error: null };
+    completed_vectors: 0, current_source: null, error: null, image_indexed: 0, image_failures: [] };
   const preview = { confirmation_token: "reset-token", target, source_count: 1, document_count: 3,
     distribution: [{ model: "historical-model", dimensions: 3, document_count: 2 },
       { model: null, dimensions: null, document_count: 1 }] };
@@ -523,6 +523,32 @@ describe("resetting all knowledge base vectors", () => {
     expect(container.textContent).not.toContain(english.ModelConfig.resetComplete);
     await act(async () => { window.dispatchEvent(new Event("focus")); });
     expect(container.textContent).not.toContain(english.ModelConfig.resetComplete);
+  });
+
+  it("shows image rebuild warnings without hiding completed text reset", async () => {
+    mocks.getEmbeddingReset.mockResolvedValue({ ...queued, status: "running", stage: "building",
+      progress: 0.4, completed_vectors: 20, current_source: "Library" });
+    await mount();
+    mocks.getModelConfig.mockResolvedValue({ ...original, ...draft });
+    mocks.getEmbeddingReset.mockResolvedValue({
+      ...queued,
+      status: "succeeded",
+      stage: "completed",
+      progress: 1,
+      completed_vectors: 50,
+      image_indexed: 3,
+      image_failures: [{
+        source_id: "source",
+        document_id: "doc-1",
+        filename: "doc-1.pdf",
+        error_type: "ValueError",
+      }],
+    });
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(container.textContent).toContain(english.ModelConfig.resetCompleteWithImageFailures);
+    expect(container.textContent).toContain("1 document(s) could not build image vectors");
+    expect(container.textContent).toContain("Check the embedding service");
+    expect(container.textContent).not.toContain("private endpoint");
   });
 });
 
