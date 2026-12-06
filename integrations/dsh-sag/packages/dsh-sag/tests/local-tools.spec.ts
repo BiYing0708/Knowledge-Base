@@ -149,7 +149,7 @@ describe('local SAG tools', () => {
     const localSearch = tools.find(tool => tool.name === 'sag_search')!
     expect(Object.keys(localSearch.parameters.properties)).toEqual(['query', 'source_ids', 'strategy', 'limit'])
     expect(localSearch.parameters.properties.strategy).toMatchObject({ enum: ['vector', 'multi', 'multi_es_fast', 'multi_jev'] })
-    expect(Object.keys((localSearch.output.schema as { properties: Record<string, unknown> }).properties)).toEqual(['query', 'retrieval', 'evidences'])
+    expect(Object.keys((localSearch.output.schema as { properties: Record<string, unknown> }).properties)).toEqual(['query', 'retrieval', 'evidences', 'images'])
     expect(JSON.stringify(localSearch.output.schema)).not.toContain('namespaceId')
     const localRead = tools.find(tool => tool.name === 'sag_read')!
     expect(Object.keys(localRead.parameters.properties)).toEqual(['evidence_ref', 'offset', 'max_chars'])
