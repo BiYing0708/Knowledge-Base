@@ -8,6 +8,7 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Spinner } from "@/components/ui/spinner";
 import { API_BASE } from "@/lib/api";
 import { getToken } from "@/lib/auth";
 import { splitMarkdownBlocks } from "@/lib/markdown-blocks";
@@ -19,8 +20,13 @@ type MdNode = {
   value?: string;
   url?: string;
   title?: string | null;
+  alt?: string;
   children?: MdNode[];
   data?: Record<string, unknown>;
+  position?: {
+    start: { offset?: number };
+    end: { offset?: number };
+  };
 };
 
 type HastNode = {
@@ -261,6 +267,144 @@ function remarkCitationLinks(validNumbers: ReadonlySet<string>) {
   };
 }
 
+function parseIncompleteStreamingImage(content: string, start: number): { alt: string } | null {
+  let index = start + 2;
+  let bracketDepth = 1;
+  while (index < content.length) {
+    const character = content[index];
+    if (character === "\\") {
+      index += 2;
+      continue;
+    }
+    if (character === "\n" || character === "\r") return null;
+    if (character === "[") bracketDepth++;
+    if (character === "]") {
+      bracketDepth--;
+      if (bracketDepth === 0) break;
+    }
+    index++;
+  }
+  if (index >= content.length) return { alt: content.slice(start + 2) };
+
+  const alt = content.slice(start + 2, index);
+  index++;
+  if (index >= content.length) return { alt };
+  if (content[index] !== "(") return null;
+  index++;
+
+  let parenthesisDepth = 0;
+  let angleDestination = false;
+  while (index < content.length) {
+    const character = content[index];
+    if (character === "\\") {
+      index += 2;
+      continue;
+    }
+    if (character === "\n" || character === "\r") return null;
+    if (character === "<" && !angleDestination) angleDestination = true;
+    else if (character === ">" && angleDestination) angleDestination = false;
+    else if (!angleDestination && character === "(") parenthesisDepth++;
+    else if (!angleDestination && character === ")") {
+      if (parenthesisDepth === 0) return null;
+      parenthesisDepth--;
+    }
+    index++;
+  }
+  return { alt };
+}
+
+function findIncompleteStreamingImage(content: string): { start: number; alt: string } | null {
+  let codeFence: string | null = null;
+  let inlineCodeTicks = 0;
+  for (let index = 0; index < content.length;) {
+    const lineStart = index === 0 || content[index - 1] === "\n";
+    if (lineStart && inlineCodeTicks === 0) {
+      const fenceMatch = /^( {0,3})(`{3,}|~{3,})/.exec(content.slice(index));
+      if (fenceMatch) {
+        const marker = fenceMatch[2];
+        const newlineIndex = content.indexOf("\n", index);
+        const lineEnd = newlineIndex === -1 ? content.length : newlineIndex + 1;
+        const markerSuffix = content.slice(index + fenceMatch[0].length, lineEnd).trim();
+        if (!codeFence) codeFence = marker;
+        else if (
+          codeFence[0] === marker[0]
+          && marker.length >= codeFence.length
+          && markerSuffix === ""
+        ) codeFence = null;
+        index = lineEnd;
+        continue;
+      }
+    }
+    if (codeFence) {
+      index++;
+      continue;
+    }
+    if (content[index] === "`") {
+      let runLength = 1;
+      while (content[index + runLength] === "`") runLength++;
+      if (inlineCodeTicks === 0) inlineCodeTicks = runLength;
+      else if (inlineCodeTicks === runLength) inlineCodeTicks = 0;
+      index += runLength;
+      continue;
+    }
+    if (inlineCodeTicks > 0) {
+      index++;
+      continue;
+    }
+    if (content[index] === "\\") {
+      index += 2;
+      continue;
+    }
+    if (content[index] === "!" && content[index + 1] === "[") {
+      const candidate = parseIncompleteStreamingImage(content, index);
+      if (candidate) return { start: index, alt: candidate.alt };
+    }
+    index++;
+  }
+  return null;
+}
+
+function remarkStreamingImagePlaceholder(content: string) {
+  const incomplete = findIncompleteStreamingImage(content);
+  return () => (tree: MdNode) => {
+    if (!incomplete) return;
+    const placeholder: MdNode = {
+      type: "image",
+      url: "",
+      title: null,
+      alt: incomplete.alt,
+      data: { hProperties: { "data-streaming-image": "true" } },
+    };
+    const replaceFromOffset = (node: MdNode): boolean => {
+      const children = node.children;
+      if (!children) return false;
+      for (let index = 0; index < children.length; index++) {
+        const child = children[index];
+        const childStart = child.position?.start.offset;
+        const childEnd = child.position?.end.offset;
+        if (childStart === undefined || childEnd === undefined) continue;
+        if (incomplete.start < childStart) return false;
+        if (incomplete.start === childStart) {
+          children.splice(index, children.length - index, placeholder);
+          return true;
+        }
+        if (incomplete.start >= childEnd) continue;
+        if (child.type === "text" && typeof child.value === "string") {
+          const replacement: MdNode[] = [];
+          const prefix = content.slice(childStart, incomplete.start);
+          if (prefix) replacement.push({ ...child, value: prefix });
+          replacement.push(placeholder);
+          children.splice(index, children.length - index, ...replacement);
+          return true;
+        }
+        return replaceFromOffset(child);
+      }
+      return false;
+    };
+    replaceFromOffset(tree);
+  };
+}
+
 /**
  * 知识库与模型输出常把百分号写成 `5.2%`，而 TeX 会把裸 `%` 当作注释起点。
  * 在 rehype-katex 消费数学 HAST 前补全转义，避免改写普通 Markdown、URL 或代码块。
@@ -387,7 +531,25 @@ function retainAssetImage(candidate: string) {
   };
 }
 
-function MdImage(props: React.ImgHTMLAttributes<HTMLImageElement>) {
+function ImageLoadingPlaceholder({ authCandidate }: { authCandidate?: string }) {
+  const t = useTranslations("Markdown");
+  return (
+    <span
+      data-auth-asset-loading={authCandidate}
+      data-image-loading="true"
+      className="my-2 flex h-40 w-64 max-w-full items-center justify-center rounded-md border bg-muted/60"
+    >
+      <Spinner
+        aria-label={t("imageLoading")}
+        className="size-6 text-muted-foreground motion-reduce:[animation-duration:6s]"
+      />
+    </span>
+  );
+}
+
+function MdImage(props: React.ImgHTMLAttributes<HTMLImageElement> & {
+  "data-streaming-image"?: string | boolean;
+}) {
   const t = useTranslations("Markdown");
   const { sourceIds } = React.useContext(MarkdownLinkContext);
   const [broken, setBroken] = React.useState(false);
@@ -427,6 +589,9 @@ function MdImage(props: React.ImgHTMLAttributes<HTMLImageElement>) {
     };
   }, [authCandidates, isAuthAsset]);
 
+  if (props["data-streaming-image"] === "true" || props["data-streaming-image"] === true) {
+    return <ImageLoadingPlaceholder />;
+  }
   if (broken || (!external && !isAuthAsset)) {
     return (
       <span className="my-1 inline-flex max-w-full items-center gap-1.5 rounded-md border border-dashed bg-muted/40 px-2 py-1 text-xs text-muted-foreground">
@@ -435,12 +600,7 @@ function MdImage(props: React.ImgHTMLAttributes<HTMLImageElement>) {
     );
   }
   if (isAuthAsset && !blobSrc) {
-    return (
-      <span
-        data-auth-asset-loading={authCandidates[0]}
-        className="my-2 block h-40 w-64 max-w-full animate-pulse rounded-md border bg-muted/60"
-      />
-    );
+    return <ImageLoadingPlaceholder authCandidate={authCandidates[0]} />;
   }
   // eslint-disable-next-line @next/next/no-img-element
   return (
@@ -544,6 +704,7 @@ export const MarkdownContent = React.memo(function MarkdownContent({
     () => ({ sourceIds: citationSourceIds, citationByNumber, onCitationClick }),
     [citationSourceIds, citationByNumber, onCitationClick],
   );
+  const normalizedContent = normalizeExplicitMathDelimiters(content);
   return (
     <MarkdownLinkContext.Provider value={linkContext}>
       <div
@@ -551,7 +712,12 @@ export const MarkdownContent = React.memo(function MarkdownContent({
         aria-busy={streaming || undefined}
       >
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkMath, citationPlugin]}
+        remarkPlugins={[
+          remarkGfm,
+          remarkMath,
+          ...(streaming ? [remarkStreamingImagePlaceholder(normalizedContent)] : []),
+          citationPlugin,
+        ]}
         rehypePlugins={[
           rehypeMathLiteralPercent,
           [
@@ -567,7 +733,7 @@ export const MarkdownContent = React.memo(function MarkdownContent({
         ]}
         components={{ img: MdImage, a: MdLink }}
       >
-        {normalizeExplicitMathDelimiters(content)}
+        {normalizedContent}
       </ReactMarkdown>
       </div>
     </MarkdownLinkContext.Provider>

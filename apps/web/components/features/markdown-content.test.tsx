@@ -11,10 +11,10 @@ import { clearToken, setToken } from "@/lib/auth";
 import messages from "@/messages/zh-CN.json";
 import { ChunkedMarkdown, MarkdownContent } from "./markdown-content";
 
-function renderMarkdown(content: string) {
+function renderMarkdown(content: string, streaming = false) {
   return renderToStaticMarkup(
     <NextIntlClientProvider locale="zh-CN" timeZone="Asia/Shanghai" messages={messages}>
-      <MarkdownContent content={content} />
+      <MarkdownContent content={content} streaming={streaming} />
     </NextIntlClientProvider>,
   );
 }
@@ -143,6 +143,67 @@ $7 \\% = 0.34$`);
     expect(html).toContain('href="https://example.test/a(b)"');
     expect(html).toContain('href="https://example.test/c%5C(d%5C)"');
     expect(html).not.toContain('class="katex"');
+  });
+
+  it.each([
+    {
+      name: "relative path",
+      content: "![图1](/api/v1/sources/src-1/assets/doc.assets/images/pa",
+      hidden: "/api/v1/sources/src-1/assets/doc.assets/images/pa",
+    },
+    {
+      name: "HTTPS URL split into an automatic link",
+      content: "![图](https://example.com/pa",
+      hidden: "https://example.com/pa",
+    },
+    {
+      name: "formatted alt text",
+      content: "![**示意**](data:image/png;base64,QUJD",
+      hidden: "data:image/png;base64,QUJD",
+    },
+    {
+      name: "parentheses in the filename",
+      content: "![图](https://example.com/chart(1).pn",
+      hidden: "https://example.com/chart(1).pn",
+    },
+    { name: "open alt text", content: "![图", hidden: "![图" },
+    { name: "closed alt text", content: "![图]", hidden: "![图]" },
+    { name: "open destination", content: "![图](", hidden: "![图](" },
+  ])("shows a spinner instead of an incomplete streamed image: $name", ({ content, hidden }) => {
+    const html = renderMarkdown(`前文\n\n${content}`, true);
+
+    expect(html).toContain("前文");
+    expect(html).toContain('data-image-loading="true"');
+    expect(html).toContain('role="status"');
+    expect(html).toContain('aria-label="图片加载中"');
+    expect(html).toContain("animate-spin");
+    expect(html).not.toContain(hidden);
+  });
+
+  it.each([
+    {
+      name: "escaped image marker",
+      content: String.raw`\![图](/draft`,
+      streaming: true,
+      visible: ["![图](/draft"],
+    },
+    {
+      name: "ordinary text after a newline",
+      content: "![图](/draft\n正文",
+      streaming: true,
+      visible: ["![图](/draft", "正文"],
+    },
+    {
+      name: "user-written image matching the former internal URL",
+      content: "![图](#streaming-image-loading)",
+      streaming: false,
+      visible: ["图片：图"],
+    },
+  ])("preserves non-image content: $name", ({ content, streaming, visible }) => {
+    const html = renderMarkdown(content, streaming);
+
+    expect(html).not.toContain('data-image-loading="true"');
+    for (const text of visible) expect(html).toContain(text);
   });
 
   it("treats authenticated source asset images as loadable while keeping bare relative paths unavailable", () => {

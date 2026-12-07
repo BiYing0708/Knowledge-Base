@@ -270,6 +270,7 @@
   },
   "Markdown": {
     "image": "Image",
+    "imageLoading": "Loading image",
     "imageUnavailable": "🖼 Image{alt, select, other {: {alt}}} (see original file)",
     "openSource": "Open source {number}",
     "source": "Source {number}"
