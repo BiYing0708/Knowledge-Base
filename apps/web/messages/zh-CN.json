@@ -270,6 +270,7 @@
   },
   "Markdown": {
     "image": "图片",
+    "imageLoading": "图片加载中",
     "imageUnavailable": "🖼 图片{alt, select, other {：{alt}}}（见原文件）",
     "openSource": "打开来源 {number}",
     "source": "来源 {number}"
